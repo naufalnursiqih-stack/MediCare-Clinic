@@ -1,0 +1,82 @@
+<?php
+
+namespace App\Http\Controllers\Cms;
+
+use App\Services\Meidac\MeidacApiException;
+use App\Support\ApiSession;
+use Illuminate\Http\Response as HttpResponse;
+use Inertia\Inertia;
+use Inertia\Response;
+
+class DashboardController extends CmsController
+{
+    /**
+     * Ringkasan: akun aktif (GET auth/cms/me), status backend (GET health),
+     * dan jumlah data master (meta.total dari tiap daftar).
+     *
+     * Halaman langsung tampil memakai data akun dari session; 6 request ke backend
+     * dijalankan paralel di belakang (deferred) sehingga total tunggu ±1 request.
+     */
+    public function index(ApiSession $session): Response
+    {
+        $overview = null;
+        $loadOverview = function () use (&$overview, $session) {
+            return $overview ??= $this->overview($session);
+        };
+
+        return Inertia::render('cms/dashboard', [
+            'user' => $session->user('cms') ?? [],
+            'account' => Inertia::defer(fn () => $loadOverview()['account']),
+            'health' => Inertia::defer(fn () => $loadOverview()['health']),
+            'stats' => Inertia::defer(fn () => $loadOverview()['stats']),
+        ]);
+    }
+
+    /**
+     * Unduh spesifikasi OpenAPI dari backend (GET /api/v1/docs/openapi.yaml).
+     */
+    public function openApi(): HttpResponse
+    {
+        return response($this->api->raw('docs/openapi.yaml'), 200, [
+            'Content-Type' => 'application/yaml',
+            'Content-Disposition' => 'attachment; filename="openapi-phase1.yaml"',
+        ]);
+    }
+
+    /**
+     * @return array{account: array<string, mixed>|null, health: array<string, mixed>|null, stats: array<string, int|null>}
+     */
+    private function overview(ApiSession $session): array
+    {
+        $responses = $this->api->getMany([
+            'account' => 'auth/cms/me',
+            'health' => 'health',
+            'patients' => ['cms/patients', ['limit' => 1]],
+            'companies' => ['companies', ['limit' => 1]],
+            'mcuPackages' => ['mcu-packages', ['limit' => 1]],
+            'examinations' => ['examinations', ['limit' => 1]],
+        ]);
+
+        if ($responses['account'] instanceof MeidacApiException && $responses['account']->isUnauthorized()) {
+            throw $responses['account'];
+        }
+
+        $data = fn (string $key) => $responses[$key] instanceof MeidacApiException ? null : $responses[$key]->array();
+        $total = fn (string $key) => $responses[$key] instanceof MeidacApiException ? null : $responses[$key]->paginated()['meta']['total'];
+
+        if ($account = $data('account')) {
+            $session->updateUser('cms', [...($session->user('cms') ?? []), ...$account]);
+        }
+
+        return [
+            'account' => $account,
+            'health' => $data('health'),
+            'stats' => [
+                'patients' => $total('patients'),
+                'companies' => $total('companies'),
+                'mcuPackages' => $total('mcuPackages'),
+                'examinations' => $total('examinations'),
+            ],
+        ];
+    }
+}

@@ -1,0 +1,34 @@
+<?php
+
+namespace App\Providers;
+
+use App\Services\Meidac\CurrentPatient;
+use App\Services\Meidac\MeidacApi;
+use App\Support\ApiSession;
+use Illuminate\Support\ServiceProvider;
+
+class AppServiceProvider extends ServiceProvider
+{
+    /**
+     * Register any application services.
+     */
+    public function register(): void
+    {
+        $this->app->singleton(ApiSession::class);
+        $this->app->scoped(CurrentPatient::class);
+
+        $this->app->bind(MeidacApi::class, fn ($app) => new MeidacApi(
+            session: $app->make(ApiSession::class),
+            baseUrl: (string) config('services.meidac.url'),
+            timeout: (int) config('services.meidac.timeout'),
+        ));
+    }
+
+    /**
+     * Bootstrap any application services.
+     */
+    public function boot(): void
+    {
+        //
+    }
+}

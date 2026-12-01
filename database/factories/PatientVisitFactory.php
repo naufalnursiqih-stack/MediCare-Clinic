@@ -1,0 +1,31 @@
+<?php
+
+namespace Database\Factories;
+
+use App\Models\PatientVisit;
+use Illuminate\Database\Eloquent\Factories\Factory;
+
+/**
+ * @extends Factory<PatientVisit>
+ */
+class PatientVisitFactory extends Factory
+{
+    /**
+     * @return array<string, mixed>
+     */
+    public function definition(): array
+    {
+        return [
+            'patient_id' => fake()->numberBetween(1, 1000),
+            'patient_name' => fake()->name(),
+            'purpose' => fake()->randomElement(PatientVisit::PURPOSES),
+            'status' => PatientVisit::STATUS_WAITING_CONSENT,
+            'visit_date' => today(),
+        ];
+    }
+
+    public function forPatient(int $patientId): static
+    {
+        return $this->state(fn () => ['patient_id' => $patientId]);
+    }
+}

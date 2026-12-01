@@ -1,0 +1,317 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\PatientVisit;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\Http;
+use Inertia\Testing\AssertableInertia as Assert;
+use PHPUnit\Framework\Attributes\DataProvider;
+use Tests\TestCase;
+
+class PatientPortalPagesTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private const API = 'https://meidac-api.test/api/v1';
+
+    private const SIGNATURE = 'data:image/png;base64,iVBORw0KGgo=';
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        config(['services.meidac.url' => 'https://meidac-api.test']);
+    }
+
+    /**
+     * @return array<string, array{string, string}>
+     */
+    public static function publicPages(): array
+    {
+        return [
+            'beranda' => ['/', 'home'],
+            'layanan umum' => ['/layanan-umum', 'services/general'],
+            'login' => ['/login', 'auth/login'],
+        ];
+    }
+
+    #[DataProvider('publicPages')]
+    public function test_public_pages_render_their_component(string $url, string $component): void
+    {
+        $this->get($url)
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page->component($component));
+    }
+
+    public function test_mcu_page_loads_active_packages_as_deferred_prop(): void
+    {
+        Http::fake([self::API.'/public/mcu-packages*' => Http::response($this->envelope([['id' => 1, 'code' => 'KMU01', 'name' => 'Paket A', 'price' => 1250000]]))]);
+
+        $this->get('/mcu')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('services/mcu')
+                ->missing('packages')
+                ->loadDeferredProps(fn (Assert $reload) => $reload->where('packages.0.code', 'KMU01')));
+    }
+
+    public function test_register_page_loads_mou_companies(): void
+    {
+        Http::fake([self::API.'/public/companies' => Http::response($this->envelope([['id' => 1, 'code' => 'COMP-001', 'name' => 'PT.A']]))]);
+
+        $this->get('/register')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('auth/register')
+                ->loadDeferredProps(fn (Assert $reload) => $reload->where('companies.0.name', 'PT.A')));
+    }
+
+    public function test_registration_sends_payload_to_backend_and_returns_verification_link(): void
+    {
+        Http::fake([self::API.'/patients/register' => Http::response($this->envelope([
+            'verificationUrl' => 'https://meidac-api.test/api/v1/auth/patient/verify-email?email=andi%40example.com&token=abcdefghijklmnop',
+        ], 'Registrasi berhasil.'), 201)]);
+
+        $this->post('/register', $this->registrationData())
+            ->assertRedirect('/register')
+            ->assertSessionHasNoErrors();
+
+        Http::assertSent(fn (Request $request) => $request->url() === self::API.'/patients/register'
+            && $request['companyId'] === 1
+            && $request['companyName'] === null
+            && $request['villageName'] === 'LENTENG AGUNG');
+    }
+
+    public function test_registration_maps_backend_conflicts_to_form_errors(): void
+    {
+        Http::fake([self::API.'/patients/register' => Http::response([
+            'success' => false,
+            'message' => 'NIK sudah terdaftar.',
+            'error' => ['code' => 'CONFLICT', 'details' => [['field' => 'nik', 'messages' => ['NIK sudah terdaftar.']]]],
+        ], 409)]);
+
+        $this->from('/register')
+            ->post('/register', $this->registrationData())
+            ->assertRedirect('/register')
+            ->assertSessionHasErrors(['nik' => 'NIK sudah terdaftar.']);
+    }
+
+    public function test_email_verification_page_shows_backend_result(): void
+    {
+        Http::fake([self::API.'/auth/patient/verify-email*' => Http::response($this->envelope(null, 'Email berhasil diverifikasi.'))]);
+
+        $this->get('/verify-email?email=andi@example.com&token=abcdefghijklmnop')
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('auth/verify-email')
+                ->where('success', true)
+                ->where('message', 'Email berhasil diverifikasi.'));
+    }
+
+    public function test_patient_login_stores_token_in_session(): void
+    {
+        Http::fake([
+            self::API.'/auth/patient/login' => Http::response($this->envelope([
+                'token' => 'patient-token',
+                'patient' => ['id' => 7, 'fullName' => 'Andi Pratama'],
+            ], 'Login berhasil.')),
+            self::API.'/auth/patient/me' => Http::response($this->envelope([
+                'email' => 'andi@example.com',
+                'patient' => ['id' => 7, 'fullName' => 'Andi Pratama', 'medicalRecordNumber' => 'RM-202611-0001'],
+            ])),
+        ]);
+
+        $this->post('/login', ['email' => 'andi@example.com', 'password' => 'Rahasia123!'])
+            ->assertRedirect('/tujuan')
+            ->assertSessionHas('meidac.patient.token', 'patient-token')
+            ->assertSessionHas('meidac.patient.user.fullName', 'Andi Pratama')
+            ->assertSessionHas('meidac.patient.user.medicalRecordNumber', 'RM-202611-0001');
+
+        Http::assertSent(fn (Request $request) => $request->url() === self::API.'/auth/patient/me'
+            && $request->hasHeader('Authorization', 'Bearer patient-token'));
+    }
+
+    public function test_failed_patient_login_returns_backend_message(): void
+    {
+        Http::fake([self::API.'/auth/patient/login' => Http::response([
+            'success' => false,
+            'message' => 'Email atau password salah.',
+            'error' => ['code' => 'UNAUTHORIZED', 'details' => []],
+        ], 401)]);
+
+        $this->from('/login')
+            ->post('/login', ['email' => 'andi@example.com', 'password' => 'salah'])
+            ->assertRedirect('/login')
+            ->assertSessionMissing('meidac.patient');
+    }
+
+    public function test_visit_flow_requires_login(): void
+    {
+        $this->get('/tujuan')->assertRedirect('/login');
+        $this->get('/antrian?visitId=x')->assertRedirect('/login');
+    }
+
+    public function test_choosing_a_visit_purpose_creates_a_visit_for_the_patient(): void
+    {
+        $this->fakePatientProfile();
+
+        $response = $this->withPatientSession()->post('/tujuan', ['purpose' => 'MCU']);
+
+        $visit = PatientVisit::sole();
+        $response->assertRedirect('/consent?visitId='.$visit->id);
+        $this->assertSame(7, $visit->patient_id);
+        $this->assertSame('MCU', $visit->purpose);
+    }
+
+    public function test_visit_purpose_must_be_valid(): void
+    {
+        $this->fakePatientProfile();
+
+        $this->withPatientSession()->post('/tujuan', ['purpose' => 'UNKNOWN'])->assertSessionHasErrors('purpose');
+    }
+
+    public function test_consent_page_shows_patient_profile_for_the_letter(): void
+    {
+        $this->fakePatientProfile();
+        $visit = PatientVisit::factory()->forPatient(7)->create();
+
+        $this->withPatientSession()
+            ->get('/consent?visitId='.$visit->id)
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('consent/index')
+                ->where('visitId', $visit->id)
+                ->where('patient.fullName', 'Andi Pratama'));
+    }
+
+    public function test_patient_cannot_open_another_patients_visit(): void
+    {
+        $this->fakePatientProfile();
+        $visit = PatientVisit::factory()->forPatient(99)->create();
+
+        $this->withPatientSession()->get('/consent?visitId='.$visit->id)->assertForbidden();
+    }
+
+    public function test_saving_consents_assigns_a_queue_number_per_service(): void
+    {
+        $this->fakePatientProfile();
+        $visit = PatientVisit::factory()->forPatient(7)->create(['purpose' => 'MCU']);
+
+        $this->withPatientSession()
+            ->post('/consent', [
+                'visitId' => $visit->id,
+                'decisions' => ['mcu' => 'AGREE', 'hiv' => 'DISAGREE', 'narkoba' => 'AGREE'],
+                'signature' => self::SIGNATURE,
+            ])
+            ->assertRedirect('/antrian?visitId='.$visit->id);
+
+        $visit->refresh();
+        $this->assertSame('M-001', $visit->queue_number);
+        $this->assertSame(PatientVisit::STATUS_WAITING_REGISTRATION, $visit->status);
+        $this->assertSame('DISAGREE', $visit->consents()->where('document', 'hiv')->value('decision'));
+
+        $this->withPatientSession()
+            ->get('/antrian?visitId='.$visit->id)
+            ->assertInertia(fn (Assert $page) => $page->component('queue')->where('queueNumber', 'M-001'));
+    }
+
+    public function test_all_consent_decisions_are_required(): void
+    {
+        $this->fakePatientProfile();
+        $visit = PatientVisit::factory()->forPatient(7)->create();
+
+        $this->withPatientSession()
+            ->post('/consent', ['visitId' => $visit->id, 'decisions' => ['mcu' => 'AGREE'], 'signature' => self::SIGNATURE])
+            ->assertSessionHasErrors(['decisions.hiv', 'decisions.narkoba']);
+    }
+
+    public function test_expired_token_logs_the_patient_out(): void
+    {
+        Http::fake([self::API.'/patients/me' => Http::response([
+            'success' => false,
+            'message' => 'Belum login atau sesi tidak valid.',
+            'error' => ['code' => 'UNAUTHORIZED', 'details' => []],
+        ], 401)]);
+
+        $this->withPatientSession()
+            ->get('/profil')
+            ->assertRedirect('/login')
+            ->assertSessionMissing('meidac.patient');
+    }
+
+    public function test_profile_update_is_sent_to_backend(): void
+    {
+        Http::fake([self::API.'/patients/me' => Http::response($this->envelope(['id' => 7, 'fullName' => 'Andi P.']))]);
+
+        $this->withPatientSession()
+            ->patch('/profil', [
+                'fullName' => 'Andi P.',
+                'phone' => '081234567890',
+                'address' => 'Jl. Melati No. 15',
+                'companySelection' => 'Lainnya',
+                'companyNameOther' => 'CV Maju',
+                'position' => 'Staff',
+            ])
+            ->assertRedirect('/profil');
+
+        Http::assertSent(fn (Request $request) => $request->method() === 'PATCH'
+            && $request['companyId'] === null
+            && $request['companyName'] === 'CV Maju'
+            && $request->hasHeader('Authorization', 'Bearer patient-token'));
+    }
+
+    private function withPatientSession(): self
+    {
+        return $this->withSession(['meidac.patient' => ['token' => 'patient-token', 'user' => ['id' => 7, 'fullName' => 'Andi Pratama']]]);
+    }
+
+    private function fakePatientProfile(): void
+    {
+        Http::fake([self::API.'/patients/me' => Http::response($this->envelope([
+            'id' => 7,
+            'fullName' => 'Andi Pratama',
+            'nik' => '3171012005950001',
+            'medicalRecordNumber' => 'RM-202611-0001',
+        ]))]);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function envelope(mixed $data, string $message = 'OK'): array
+    {
+        return ['success' => true, 'message' => $message, 'data' => $data];
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    private function registrationData(): array
+    {
+        return [
+            'fullName' => 'Andi Pratama',
+            'nik' => '3171012005950001',
+            'birthPlace' => 'Jakarta',
+            'birthDate' => '1995-05-20',
+            'gender' => 'L',
+            'nationality' => 'Indonesia',
+            'address' => 'Jl. Melati No. 15 RT 02/RW 04',
+            'provinceId' => '31',
+            'provinceName' => 'DKI JAKARTA',
+            'regencyId' => '3171',
+            'regencyName' => 'KOTA ADM. JAKARTA SELATAN',
+            'districtId' => '317101',
+            'districtName' => 'JAGAKARSA',
+            'villageId' => '3171011001',
+            'villageName' => 'LENTENG AGUNG',
+            'phone' => '081234567890',
+            'email' => 'andi@example.com',
+            'companySelection' => '1',
+            'companyNameOther' => '',
+            'position' => 'Supervisor',
+            'password' => 'Rahasia123!',
+            'confirmPassword' => 'Rahasia123!',
+        ];
+    }
+}

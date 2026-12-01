@@ -1,0 +1,45 @@
+@import 'tailwindcss';
+
+@source '../views';
+@source '../js';
+
+/*
+|--------------------------------------------------------------------------
+| Warna & tipografi MEIDAC
+|--------------------------------------------------------------------------
+| Token di bawah ini dipakai lewat utility Tailwind, contoh:
+| `bg-primary`, `text-navy`, `border-line`, `bg-primary-soft`.
+*/
+@theme {
+    --font-sans: Arial, Helvetica, sans-serif;
+
+    /* Biru utama (tombol, link) */
+    --color-primary: #2878b9;
+    --color-primary-soft: #eaf3fa;
+
+    /* Biru tua untuk judul */
+    --color-navy: #123b70;
+    --color-ink: #163b68;
+    --color-ink-dark: #102d50;
+
+    /* Biru aksen pada halaman alur kunjungan */
+    --color-royal: #245ba8;
+    --color-sky: #3675b9;
+
+    /* Hijau toska */
+    --color-accent: #36b7b0;
+    --color-accent-dark: #249c98;
+    --color-accent-soft: #e5f7f5;
+
+    /* Latar & garis */
+    --color-surface: #f4f8fc;
+    --color-surface-alt: #f5f8fc;
+    --color-line: #e1eaf3;
+    --color-line-soft: #dce8f3;
+    --color-muted-icon: #8ca3c2;
+}
+
+body {
+    background: var(--color-surface);
+    color: var(--color-navy);
+}
