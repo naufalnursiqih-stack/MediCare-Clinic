@@ -5,6 +5,7 @@ namespace App\Providers;
 use App\Services\Meidac\CurrentPatient;
 use App\Services\Meidac\MeidacApi;
 use App\Support\ApiSession;
+use Illuminate\Http\Resources\Json\JsonResource;
 use Illuminate\Support\ServiceProvider;
 
 class AppServiceProvider extends ServiceProvider
@@ -29,6 +30,7 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
-        //
+        // Resource dikirim sebagai props Inertia apa adanya, tanpa dibungkus key "data".
+        JsonResource::withoutWrapping();
     }
 }

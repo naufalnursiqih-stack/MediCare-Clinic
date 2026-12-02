@@ -1,0 +1,68 @@
+import { Link } from '@inertiajs/react';
+import { Printer, UserPlus } from 'lucide-react';
+
+import CmsLayout from '@/layouts/cms-layout';
+import { buttonClass } from '@/lib/cms';
+import { formatTime } from '@/lib/clinic';
+import { formatLongDate } from '@/lib/utils';
+import type { Visit } from '@/types/clinic';
+
+/**
+ * Slip antrean: nomor, identitas singkat, dan checklist stasiun yang wajib dilalui peserta MCU.
+ * Tombol cetak memakai dialog cetak browser (bisa ke printer thermal / PDF).
+ */
+export default function Slip({ visit }: { visit: Visit }) {
+    const stations = visit.stations ?? [];
+
+    return (
+        <CmsLayout
+            title="Slip Antrean"
+            description="Serahkan slip ini kepada pasien. Stasiun dicentang petugas tiap unit."
+            actions={
+                <>
+                    <Link href="/cms/front-office/pendaftaran" className={buttonClass.secondary}>
+                        <UserPlus size={16} />
+                        Pasien berikutnya
+                    </Link>
+                    <button type="button" onClick={() => window.print()} className={buttonClass.primary}>
+                        <Printer size={16} />
+                        Cetak slip
+                    </button>
+                </>
+            }
+        >
+            <div className="mx-auto w-full max-w-sm rounded-2xl border border-dashed border-slate-300 bg-white p-6 text-center shadow-sm print:max-w-none print:border-0 print:shadow-none">
+                <p className="text-sm font-bold text-navy">KLINIK SAGRAHA HUSADA</p>
+                <p className="text-xs text-slate-500">
+                    {formatLongDate(visit.visitDate)} · {formatTime(visit.registeredAt)}
+                </p>
+
+                <p className="my-4 font-mono text-5xl font-bold tracking-wider text-navy">{visit.queueNumber}</p>
+
+                <p className="font-bold text-navy">{visit.patient.name}</p>
+                <p className="text-xs text-slate-500">
+                    RM {visit.patient.medicalRecordNumber ?? '-'} · {visit.patient.companyName ?? 'Umum'}
+                </p>
+                <p className="mt-2 inline-flex rounded-full bg-primary-soft px-3 py-1 text-xs font-semibold text-primary">
+                    {visit.purpose === 'MCU' ? `MCU ${visit.mcuTypeLabel} · ${visit.packageName}` : visit.destinationPoli}
+                </p>
+
+                {stations.length > 0 ? (
+                    <ol className="mt-5 space-y-2 border-t border-dashed border-slate-300 pt-4 text-left text-sm">
+                        {stations.map((station) => (
+                            <li key={station.id} className="flex items-center gap-3">
+                                <span className="h-4 w-4 shrink-0 rounded border-2 border-slate-400" />
+                                <span className="flex-1 font-medium text-navy">
+                                    {station.sequence}. {station.label}
+                                </span>
+                                <span className="text-xs text-slate-500">{station.unit}</span>
+                            </li>
+                        ))}
+                    </ol>
+                ) : (
+                    visit.complaint && <p className="mt-4 border-t border-dashed border-slate-300 pt-4 text-left text-sm">Keluhan: {visit.complaint}</p>
+                )}
+            </div>
+        </CmsLayout>
+    );
+}

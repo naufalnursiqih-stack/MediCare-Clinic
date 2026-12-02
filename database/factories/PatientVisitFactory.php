@@ -2,6 +2,8 @@
 
 namespace Database\Factories;
 
+use App\Enums\VisitPurpose;
+use App\Enums\VisitStatus;
 use App\Models\PatientVisit;
 use Illuminate\Database\Eloquent\Factories\Factory;
 
@@ -18,8 +20,9 @@ class PatientVisitFactory extends Factory
         return [
             'patient_id' => fake()->numberBetween(1, 1000),
             'patient_name' => fake()->name(),
-            'purpose' => fake()->randomElement(PatientVisit::PURPOSES),
-            'status' => PatientVisit::STATUS_WAITING_CONSENT,
+            'source' => PatientVisit::SOURCE_PORTAL,
+            'purpose' => fake()->randomElement([VisitPurpose::Mcu, VisitPurpose::General]),
+            'status' => VisitStatus::WaitingConsent,
             'visit_date' => today(),
         ];
     }

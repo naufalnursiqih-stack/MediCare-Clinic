@@ -2,8 +2,10 @@
 
 namespace App\Http\Controllers\Cms;
 
+use App\Enums\StaffRole;
 use App\Services\Meidac\MeidacApiException;
 use App\Support\ApiSession;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Response as HttpResponse;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -17,8 +19,17 @@ class DashboardController extends CmsController
      * Halaman langsung tampil memakai data akun dari session; 6 request ke backend
      * dijalankan paralel di belakang (deferred) sehingga total tunggu ±1 request.
      */
-    public function index(ApiSession $session): Response
+    public function index(ApiSession $session): Response|RedirectResponse
     {
+        $role = StaffRole::fromBackendRole($session->user('cms')['role'] ?? null);
+
+        abort_if($role === null, 403, 'Role akun Anda belum dipetakan ke menu CMS. Hubungi Super User.');
+
+        // Front Office & Poli MCU langsung ke berandanya masing-masing.
+        if ($role !== StaffRole::SuperUser) {
+            return to_route($role->homeRoute());
+        }
+
         $overview = null;
         $loadOverview = function () use (&$overview, $session) {
             return $overview ??= $this->overview($session);

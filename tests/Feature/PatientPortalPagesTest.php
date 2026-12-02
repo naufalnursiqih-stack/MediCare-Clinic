@@ -2,6 +2,8 @@
 
 namespace Tests\Feature;
 
+use App\Enums\VisitPurpose;
+use App\Enums\VisitStatus;
 use App\Models\PatientVisit;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
@@ -161,7 +163,7 @@ class PatientPortalPagesTest extends TestCase
         $visit = PatientVisit::sole();
         $response->assertRedirect('/consent?visitId='.$visit->id);
         $this->assertSame(7, $visit->patient_id);
-        $this->assertSame('MCU', $visit->purpose);
+        $this->assertSame(VisitPurpose::Mcu, $visit->purpose);
     }
 
     public function test_visit_purpose_must_be_valid(): void
@@ -208,7 +210,7 @@ class PatientPortalPagesTest extends TestCase
 
         $visit->refresh();
         $this->assertSame('M-001', $visit->queue_number);
-        $this->assertSame(PatientVisit::STATUS_WAITING_REGISTRATION, $visit->status);
+        $this->assertSame(VisitStatus::WaitingRegistration, $visit->status);
         $this->assertSame('DISAGREE', $visit->consents()->where('document', 'hiv')->value('decision'));
 
         $this->withPatientSession()

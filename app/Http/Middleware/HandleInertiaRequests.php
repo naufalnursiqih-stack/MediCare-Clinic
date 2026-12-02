@@ -2,6 +2,7 @@
 
 namespace App\Http\Middleware;
 
+use App\Enums\StaffRole;
 use App\Support\ApiSession;
 use Illuminate\Http\Request;
 use Inertia\Middleware;
@@ -41,6 +42,8 @@ class HandleInertiaRequests extends Middleware
             'auth' => fn () => [
                 'patient' => app(ApiSession::class)->user('patient'),
                 'cms' => app(ApiSession::class)->user('cms'),
+                // Role tampilan CMS: super_user | front_office | poli_mcu (null bila belum dipetakan).
+                'staffRole' => StaffRole::fromBackendRole(app(ApiSession::class)->user('cms')['role'] ?? null)?->value,
             ],
         ];
     }

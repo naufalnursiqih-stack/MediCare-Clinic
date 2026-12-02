@@ -1,5 +1,5 @@
 import { Link, usePage } from '@inertiajs/react';
-import { Pencil } from 'lucide-react';
+import { ClipboardCheck, Pencil } from 'lucide-react';
 
 import { DetailList, Panel } from '@/components/cms/ui';
 import CmsLayout from '@/layouts/cms-layout';
@@ -19,7 +19,8 @@ function historyText(row: Record<string, unknown>, keys: string[]): string {
 }
 
 export default function PatientShow({ patient }: PatientShowProps) {
-    const isManager = canManage(usePage().props.auth.cms?.role);
+    const { cms, staffRole } = usePage().props.auth;
+    const isManager = canManage(cms?.role);
     const region = patient.region;
     const histories = (patient.employmentHistories ??
         (patient as unknown as { companyHistories?: Record<string, unknown>[] }).companyHistories ??
@@ -35,9 +36,15 @@ export default function PatientShow({ patient }: PatientShowProps) {
                         Kembali
                     </Link>
                     {isManager && (
-                        <Link href={`/cms/patients/${patient.id}/edit`} className={buttonClass.primary}>
+                        <Link href={`/cms/patients/${patient.id}/edit`} className={buttonClass.secondary}>
                             <Pencil size={16} />
                             Ubah
+                        </Link>
+                    )}
+                    {staffRole !== 'poli_mcu' && (
+                        <Link href={`/cms/front-office/pendaftaran?patient=${patient.id}`} className={buttonClass.primary}>
+                            <ClipboardCheck size={16} />
+                            Buat kunjungan
                         </Link>
                     )}
                 </>

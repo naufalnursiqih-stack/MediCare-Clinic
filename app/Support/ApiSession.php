@@ -47,6 +47,16 @@ class ApiSession
     }
 
     /**
+     * Nama pengguna yang login, untuk dicatat sebagai pengisi data.
+     */
+    public function name(string $guard): ?string
+    {
+        $user = $this->user($guard) ?? [];
+
+        return $user['name'] ?? $user['fullName'] ?? $user['email'] ?? null;
+    }
+
+    /**
      * @param  array<string, mixed>  $user
      */
     public function updateUser(string $guard, array $user): void

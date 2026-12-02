@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Cms;
 
+use App\Enums\StaffRole;
 use App\Http\Controllers\Controller;
 use App\Services\Meidac\LoginResult;
 use App\Services\Meidac\MeidacApi;
@@ -44,7 +45,9 @@ class AuthController extends Controller
         $this->session->login('cms', $login->token, $login->user);
         Inertia::flash('success', $response->message ?: 'Login berhasil.');
 
-        return redirect()->intended(route('cms.dashboard'));
+        $role = StaffRole::fromBackendRole($login->user['role'] ?? null) ?? StaffRole::SuperUser;
+
+        return redirect()->intended(route($role->homeRoute()));
     }
 
     /**

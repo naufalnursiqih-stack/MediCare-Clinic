@@ -4,11 +4,7 @@
         {
             "name": "meidac",
             "runtimeExecutable": "php",
-            "runtimeArgs": [
-                "artisan",
-                "serve",
-                "--port=8000"
-            ],
+            "runtimeArgs": ["artisan", "serve", "--port=8000"],
             "port": 8000
         }
     ]

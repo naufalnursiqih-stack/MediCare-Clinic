@@ -24,6 +24,20 @@ class CmsTest extends TestCase
         $this->get('/cms/patients')->assertRedirect('/cms/login');
     }
 
+    public function test_each_role_is_sent_to_its_own_home(): void
+    {
+        $this->withCmsSession('REGISTRATION')->get('/cms')->assertRedirect('/cms/front-office');
+        $this->withCmsSession('DOCTOR')->get('/cms')->assertRedirect('/cms/poli-mcu');
+    }
+
+    public function test_roles_cannot_open_other_areas(): void
+    {
+        $this->withCmsSession('REGISTRATION')->get('/cms/poli-mcu')->assertForbidden();
+        $this->withCmsSession('DOCTOR')->get('/cms/front-office')->assertForbidden();
+        $this->withCmsSession('REGISTRATION')->get('/cms/companies')->assertForbidden();
+        $this->withCmsSession('UNKNOWN_ROLE')->get('/cms')->assertForbidden();
+    }
+
     public function test_cms_login_stores_token_and_user(): void
     {
         Http::fake([self::API.'/auth/cms/login' => Http::response($this->envelope([
@@ -32,7 +46,7 @@ class CmsTest extends TestCase
         ]))]);
 
         $this->post('/cms/login', ['email' => 'petugas@example.test', 'password' => 'secret123'])
-            ->assertRedirect('/cms')
+            ->assertRedirect('/cms/front-office')
             ->assertSessionHas('meidac.cms.token', 'cms-token')
             ->assertSessionHas('meidac.cms.user.role', 'REGISTRATION');
     }
@@ -40,7 +54,7 @@ class CmsTest extends TestCase
     public function test_dashboard_refreshes_user_and_loads_stats(): void
     {
         Http::fake([
-            self::API.'/auth/cms/me' => Http::response($this->envelope(['id' => 2, 'name' => 'Petugas', 'role' => 'REGISTRATION'])),
+            self::API.'/auth/cms/me' => Http::response($this->envelope(['id' => 2, 'name' => 'Petugas', 'role' => 'SUPER_ADMIN'])),
             self::API.'/health' => Http::response($this->envelope(['service' => 'MEIDAC Backend API', 'database' => 'connected'])),
             self::API.'/cms/patients*' => Http::response($this->paginated([], 42)),
             self::API.'/companies*' => Http::response($this->paginated([], 3)),
@@ -204,9 +218,9 @@ class CmsTest extends TestCase
             ->assertInertia(fn (Assert $page) => $page->component('error')->where('area', 'cms'));
     }
 
-    private function withCmsSession(): self
+    private function withCmsSession(string $role = 'SUPER_ADMIN'): self
     {
-        return $this->withSession(['meidac.cms' => ['token' => 'cms-token', 'user' => ['id' => 2, 'name' => 'Petugas', 'role' => 'REGISTRATION']]]);
+        return $this->withSession(['meidac.cms' => ['token' => 'cms-token', 'user' => ['id' => 2, 'name' => 'Petugas', 'role' => $role]]]);
     }
 
     /**

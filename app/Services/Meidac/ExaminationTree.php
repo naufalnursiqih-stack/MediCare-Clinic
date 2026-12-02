@@ -130,7 +130,6 @@ class ExaminationTree
     }
 
     /**
-     * @param  mixed  $node
      * @param  array<int, string>  $keys
      * @return array<int, array<string, mixed>>
      */

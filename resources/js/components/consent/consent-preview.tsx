@@ -5,7 +5,7 @@ import { useState } from 'react';
 import ConsentLetter from '@/components/consent/consent-letter';
 import PortalFooter from '@/components/portal-footer';
 import { consentDocuments } from '@/data/consent-documents';
-import { cn, formatLongDate } from '@/lib/utils';
+import { cn, formatLongDate, localDate } from '@/lib/utils';
 import type { ConsentDecision, ConsentDocumentContent, ConsentDocumentKey, PatientData } from '@/types';
 import type { Patient } from '@/types/api';
 
@@ -53,7 +53,7 @@ export default function ConsentPreview({ visitId, patient, signature, decisions,
     const approvedDocuments = consentDocuments.filter((document) => decisions[document.key] === 'AGREE');
     const hasDeclined = Object.values(decisions).includes('DISAGREE');
     const letterPatient = toLetterPatient(patient);
-    const today = formatLongDate(new Date().toISOString().slice(0, 10));
+    const today = formatLongDate(localDate());
 
     /** Simpan keputusan + tanda tangan; server membalas dengan redirect ke halaman antrean. */
     function confirmAndContinue() {

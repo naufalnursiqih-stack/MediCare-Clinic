@@ -3,6 +3,7 @@
 namespace App\Services\Meidac;
 
 use App\Support\ApiSession;
+use App\Support\PatientSnapshot;
 
 /**
  * Profil lengkap pasien yang sedang login (GET /api/v1/patients/me).
@@ -53,6 +54,16 @@ class CurrentPatient
     public function name(): ?string
     {
         return $this->profile()['fullName'] ?? null;
+    }
+
+    /**
+     * Data pasien untuk disalin ke kunjungan baru.
+     *
+     * @return array<string, mixed>
+     */
+    public function visitSnapshot(): array
+    {
+        return PatientSnapshot::fromApi($this->profile());
     }
 
     /**

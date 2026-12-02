@@ -7,6 +7,7 @@ export function canManage(role?: CmsRole): boolean {
     return !!role && MANAGER_ROLES.includes(role);
 }
 
+/** Label role akun backend (ditampilkan di bawah nama petugas). */
 export const roleLabels: Record<CmsRole, string> = {
     SUPER_ADMIN: 'Super Admin',
     REGISTRATION: 'Registrasi',

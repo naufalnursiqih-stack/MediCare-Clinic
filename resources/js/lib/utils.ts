@@ -63,3 +63,14 @@ export function formatDateTime(value?: string | null): string {
         ? value
         : new Intl.DateTimeFormat('id-ID', { dateStyle: 'medium', timeStyle: 'short' }).format(date);
 }
+
+/**
+ * Tanggal lokal `YYYY-MM-DD`, ditambah/dikurangi beberapa hari.
+ * (Jangan pakai toISOString(): itu tanggal UTC dan bisa mundur sehari.)
+ */
+export function localDate(addDays = 0): string {
+    const date = new Date();
+    date.setDate(date.getDate() + addDays);
+
+    return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+}

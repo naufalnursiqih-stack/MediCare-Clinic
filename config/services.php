@@ -35,7 +35,6 @@ return [
         ],
     ],
 
-
     /*
     | Backend API MEIDAC (Fase 1). Semua data pasien, perusahaan, paket MCU,
     | dan pemeriksaan diambil dari API ini lewat App\Services\Meidac\MeidacApi.

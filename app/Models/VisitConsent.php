@@ -4,13 +4,14 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Support\Carbon;
 
 /**
  * @property int $id
  * @property string $patient_visit_id
  * @property string $document
  * @property string $decision
- * @property \Illuminate\Support\Carbon $decided_at
+ * @property Carbon $decided_at
  */
 class VisitConsent extends Model
 {

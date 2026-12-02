@@ -2,47 +2,91 @@
 
 namespace App\Models;
 
+use App\Enums\McuType;
+use App\Enums\StationStatus;
+use App\Enums\VisitPurpose;
+use App\Enums\VisitStatus;
 use Database\Factories\PatientVisitFactory;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 
 /**
+ * Kunjungan pasien. Dibuat dari portal pasien, pendaftaran Front Office, atau check-in rombongan.
+ *
  * @property string $id
- * @property int $patient_id
+ * @property string $source PORTAL | FRONT_OFFICE | BATCH
+ * @property int|null $patient_id ID pasien di backend MEIDAC
  * @property string|null $patient_name
- * @property string $purpose
- * @property string $status
- * @property \Illuminate\Support\Carbon $visit_date
+ * @property string|null $medical_record_number
+ * @property string|null $nik
+ * @property string|null $gender
+ * @property Carbon|null $birth_date
+ * @property string|null $phone
+ * @property int|null $company_id
+ * @property string|null $company_name
+ * @property string|null $job_position
+ * @property string|null $work_area
+ * @property VisitPurpose $purpose
+ * @property McuType|null $mcu_type
+ * @property int|null $mcu_package_id
+ * @property string|null $mcu_package_name
+ * @property string|null $package_price
+ * @property int|null $company_invoice_id
+ * @property string|null $destination_poli
+ * @property string|null $complaint
+ * @property VisitStatus $status
+ * @property Carbon $visit_date
  * @property int|null $queue_sequence
  * @property string|null $queue_number
  * @property string|null $signature
- * @property \Illuminate\Support\Carbon|null $consented_at
+ * @property Carbon|null $consented_at
+ * @property Carbon|null $registered_at
+ * @property Carbon|null $finished_at
  */
 class PatientVisit extends Model
 {
     /** @use HasFactory<PatientVisitFactory> */
     use HasFactory, HasUuids;
 
-    public const PURPOSES = ['MCU', 'GENERAL'];
+    public const SOURCE_PORTAL = 'PORTAL';
 
-    public const STATUS_WAITING_CONSENT = 'WAITING_CONSENT';
+    public const SOURCE_FRONT_OFFICE = 'FRONT_OFFICE';
 
-    public const STATUS_WAITING_REGISTRATION = 'WAITING_REGISTRATION';
-
-    /** Awalan nomor antrean: antrean MCU dan Umum dipisahkan. */
-    private const QUEUE_PREFIXES = ['MCU' => 'M', 'GENERAL' => 'U'];
+    public const SOURCE_BATCH = 'BATCH';
 
     protected $fillable = [
+        'source',
         'patient_id',
         'patient_name',
+        'medical_record_number',
+        'nik',
+        'gender',
+        'birth_date',
+        'phone',
+        'company_id',
+        'company_name',
+        'job_position',
+        'work_area',
         'purpose',
+        'mcu_type',
+        'mcu_package_id',
+        'mcu_package_name',
+        'package_price',
+        'destination_poli',
+        'complaint',
         'status',
         'visit_date',
         'signature',
         'consented_at',
+        'registered_at',
+        'finished_at',
     ];
 
     protected $hidden = ['signature'];
@@ -51,8 +95,17 @@ class PatientVisit extends Model
     {
         return [
             'patient_id' => 'integer',
+            'company_id' => 'integer',
+            'mcu_package_id' => 'integer',
+            'package_price' => 'decimal:2',
+            'purpose' => VisitPurpose::class,
+            'mcu_type' => McuType::class,
+            'status' => VisitStatus::class,
+            'birth_date' => 'date',
             'visit_date' => 'date',
             'consented_at' => 'datetime',
+            'registered_at' => 'datetime',
+            'finished_at' => 'datetime',
         ];
     }
 
@@ -62,6 +115,48 @@ class PatientVisit extends Model
     public function consents(): HasMany
     {
         return $this->hasMany(VisitConsent::class);
+    }
+
+    /**
+     * @return HasMany<VisitStation, $this>
+     */
+    public function stations(): HasMany
+    {
+        return $this->hasMany(VisitStation::class)->orderBy('sequence');
+    }
+
+    /**
+     * @return HasOne<McuExamination, $this>
+     */
+    public function examination(): HasOne
+    {
+        return $this->hasOne(McuExamination::class);
+    }
+
+    /**
+     * @return HasOne<FitToWorkResult, $this>
+     */
+    public function fitToWork(): HasOne
+    {
+        return $this->hasOne(FitToWorkResult::class);
+    }
+
+    /**
+     * @return BelongsTo<CompanyInvoice, $this>
+     */
+    public function invoice(): BelongsTo
+    {
+        return $this->belongsTo(CompanyInvoice::class, 'company_invoice_id');
+    }
+
+    /**
+     * Kunjungan yang sudah masuk antrean klinik hari ini.
+     *
+     * @param  Builder<self>  $query
+     */
+    public function scopeQueuedToday(Builder $query): void
+    {
+        $query->whereDate('visit_date', today())->whereIn('status', VisitStatus::queued());
     }
 
     public function isOwnedBy(int $patientId): bool
@@ -74,8 +169,33 @@ class PatientVisit extends Model
         return $this->consented_at !== null;
     }
 
+    public function isMcu(): bool
+    {
+        return $this->purpose === VisitPurpose::Mcu;
+    }
+
     /**
-     * Simpan keputusan persetujuan + tanda tangan, lalu ambil nomor antrean.
+     * Persentase stasiun yang sudah selesai (0–100).
+     */
+    public function progress(): int
+    {
+        $stations = $this->stations;
+
+        if ($stations->isEmpty()) {
+            return $this->status === VisitStatus::Done ? 100 : 0;
+        }
+
+        return (int) round($stations->where('status', StationStatus::Done)->count() / $stations->count() * 100);
+    }
+
+    public function allStationsDone(): bool
+    {
+        return $this->stations->isNotEmpty()
+            && $this->stations->every(fn (VisitStation $station) => $station->status === StationStatus::Done);
+    }
+
+    /**
+     * Simpan keputusan persetujuan + tanda tangan dari portal, lalu ambil nomor antrean.
      *
      * @param  array<string, string>  $decisions  contoh: ['mcu' => 'AGREE', 'hiv' => 'DISAGREE']
      */
@@ -91,16 +211,17 @@ class PatientVisit extends Model
 
             $this->signature = $signature;
             $this->consented_at = now();
-            $this->status = self::STATUS_WAITING_REGISTRATION;
+            $this->status = VisitStatus::WaitingRegistration;
             $this->assignQueueNumber();
             $this->save();
         });
     }
 
     /**
-     * Nomor antrean berurutan per tanggal dan jenis layanan, contoh: M-001, U-002.
+     * Nomor antrean berurutan per tanggal dan jenis kunjungan, contoh: M-001, U-002, K-001.
+     * Dipanggil di dalam transaksi.
      */
-    private function assignQueueNumber(): void
+    public function assignQueueNumber(): void
     {
         if ($this->queue_number !== null) {
             return;
@@ -113,6 +234,6 @@ class PatientVisit extends Model
             ->max('queue_sequence');
 
         $this->queue_sequence = ((int) $lastSequence) + 1;
-        $this->queue_number = sprintf('%s-%03d', self::QUEUE_PREFIXES[$this->purpose] ?? 'Q', $this->queue_sequence);
+        $this->queue_number = sprintf('%s-%03d', $this->purpose->queuePrefix(), $this->queue_sequence);
     }
 }

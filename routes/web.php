@@ -3,6 +3,8 @@
 use App\Http\Controllers\Auth\PatientLoginController;
 use App\Http\Controllers\Auth\PatientRegisterController;
 use App\Http\Controllers\Cms;
+use App\Http\Controllers\Cms\FrontOffice;
+use App\Http\Controllers\Cms\PoliMcu;
 use App\Http\Controllers\ConsentController;
 use App\Http\Controllers\PatientProfileController;
 use App\Http\Controllers\QueueController;
@@ -61,27 +63,86 @@ Route::prefix('cms')->name('cms.')->group(function () {
     Route::middleware('api.auth:cms')->group(function () {
         Route::post('/logout', [Cms\AuthController::class, 'destroy'])->name('logout');
 
+        // Dashboard: Super User. Role lain diarahkan ke berandanya sendiri.
         Route::get('/', [Cms\DashboardController::class, 'index'])->name('dashboard');
-        Route::get('/openapi.yaml', [Cms\DashboardController::class, 'openApi'])->name('openapi');
 
-        Route::resource('examinations', Cms\ExaminationController::class)->except(['show', 'destroy']);
-        Route::patch('examinations/{examination}/status', [Cms\ExaminationController::class, 'updateStatus'])
-            ->name('examinations.status');
+        // Data pasien dipakai semua role (Front Office mendaftarkan, Poli MCU melihat riwayat).
+        Route::middleware('staff.role:front_office,poli_mcu')->group(function () {
+            Route::resource('patients', Cms\PatientController::class)->except(['destroy']);
+            Route::get('kunjungan/{visit}/slip', [FrontOffice\QueueController::class, 'slip'])->name('visits.slip');
+            Route::get('poli-mcu/sertifikat/{visit}', [PoliMcu\ResumeController::class, 'certificate'])->name('poli-mcu.certificate');
+        });
 
-        Route::resource('mcu-packages', Cms\McuPackageController::class)
-            ->parameters(['mcu-packages' => 'package'])
-            ->except(['destroy']);
-        Route::put('mcu-packages/{package}/examinations', [Cms\McuPackageController::class, 'syncExaminations'])
-            ->name('mcu-packages.examinations');
-        Route::patch('mcu-packages/{package}/status', [Cms\McuPackageController::class, 'updateStatus'])
-            ->name('mcu-packages.status');
+        /*
+        | Front Office: Registrasi Peserta MCU, Penentuan Paket MCU,
+        | Nomor Antrian & Routing, Billing Perusahaan.
+        */
+        Route::prefix('front-office')->name('front-office.')->middleware('staff.role:front_office')->group(function () {
+            Route::get('/', FrontOffice\HomeController::class)->name('home');
 
-        Route::resource('companies', Cms\CompanyController::class)->except(['destroy']);
-        Route::patch('companies/{company}/status', [Cms\CompanyController::class, 'updateStatus'])
-            ->name('companies.status');
-        Route::put('companies/{company}/mcu-packages', [Cms\CompanyController::class, 'syncPackages'])
-            ->name('companies.packages');
+            Route::get('pendaftaran', [FrontOffice\RegistrationController::class, 'index'])->name('registration');
+            Route::post('pendaftaran', [FrontOffice\RegistrationController::class, 'store'])->name('registration.store');
+            Route::post('pendaftaran/{visit}/verifikasi', [FrontOffice\RegistrationController::class, 'verify'])->name('registration.verify');
 
-        Route::resource('patients', Cms\PatientController::class)->except(['destroy']);
+            Route::get('antrian', [FrontOffice\QueueController::class, 'index'])->name('queue');
+            Route::patch('antrian/{visit}/selesai', [FrontOffice\QueueController::class, 'finish'])->name('queue.finish');
+
+            Route::get('rombongan/template', [FrontOffice\BatchController::class, 'template'])->name('batches.template');
+            Route::resource('rombongan', FrontOffice\BatchController::class)
+                ->only(['index', 'store', 'show'])
+                ->parameters(['rombongan' => 'batch'])
+                ->names('batches');
+            Route::post('rombongan/{batch}/peserta/{participant}/hadir', [FrontOffice\BatchController::class, 'checkIn'])
+                ->name('batches.check-in');
+
+            Route::get('billing', [FrontOffice\BillingController::class, 'index'])->name('billing.index');
+            Route::post('billing', [FrontOffice\BillingController::class, 'store'])->name('billing.store');
+            Route::get('billing/pratinjau/{company}', [FrontOffice\BillingController::class, 'preview'])->name('billing.preview');
+            Route::get('billing/{invoice}', [FrontOffice\BillingController::class, 'show'])->name('billing.show');
+            Route::patch('billing/{invoice}/lunas', [FrontOffice\BillingController::class, 'markPaid'])->name('billing.paid');
+        });
+
+        /*
+        | Poli MCU (Koordinator & Dokter Okupasi): Triage & Antropometri, Anamnesa Okupasi,
+        | Pemeriksaan Fisik, Monitoring Stasiun, Resume & Fit to Work.
+        */
+        Route::prefix('poli-mcu')->name('poli-mcu.')->middleware('staff.role:poli_mcu')->group(function () {
+            Route::get('/', PoliMcu\HomeController::class)->name('home');
+
+            Route::get('pemeriksaan/{visit?}', [PoliMcu\ExaminationController::class, 'show'])->name('examination');
+            Route::put('pemeriksaan/{visit}', [PoliMcu\ExaminationController::class, 'update'])->name('examination.update');
+
+            Route::get('monitoring', [PoliMcu\MonitoringController::class, 'index'])->name('monitoring');
+            Route::patch('monitoring/stasiun/{station}', [PoliMcu\MonitoringController::class, 'update'])->name('monitoring.update');
+
+            Route::get('resume/{visit?}', [PoliMcu\ResumeController::class, 'show'])->name('resume');
+            Route::post('resume/{visit}', [PoliMcu\ResumeController::class, 'store'])->name('resume.store');
+        });
+
+        /*
+        | Super User: data master & pengaturan.
+        */
+        Route::middleware('staff.role:super_user')->group(function () {
+            Route::get('/openapi.yaml', [Cms\DashboardController::class, 'openApi'])->name('openapi');
+            Route::inertia('/peta-role', 'cms/roles')->name('roles');
+
+            Route::resource('examinations', Cms\ExaminationController::class)->except(['show', 'destroy']);
+            Route::patch('examinations/{examination}/status', [Cms\ExaminationController::class, 'updateStatus'])
+                ->name('examinations.status');
+
+            Route::resource('mcu-packages', Cms\McuPackageController::class)
+                ->parameters(['mcu-packages' => 'package'])
+                ->except(['destroy']);
+            Route::put('mcu-packages/{package}/examinations', [Cms\McuPackageController::class, 'syncExaminations'])
+                ->name('mcu-packages.examinations');
+            Route::patch('mcu-packages/{package}/status', [Cms\McuPackageController::class, 'updateStatus'])
+                ->name('mcu-packages.status');
+
+            Route::resource('companies', Cms\CompanyController::class)->except(['destroy']);
+            Route::patch('companies/{company}/status', [Cms\CompanyController::class, 'updateStatus'])
+                ->name('companies.status');
+            Route::put('companies/{company}/mcu-packages', [Cms\CompanyController::class, 'syncPackages'])
+                ->name('companies.packages');
+        });
     });
 });

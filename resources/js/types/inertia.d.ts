@@ -1,4 +1,5 @@
 import type { CmsUser, PatientSessionUser } from '@/types/api';
+import type { StaffRole } from '@/types/clinic';
 
 /**
  * Props bersama yang dikirim HandleInertiaRequests ke semua halaman,
@@ -10,6 +11,8 @@ declare module '@inertiajs/core' {
             auth: {
                 patient: PatientSessionUser | null;
                 cms: CmsUser | null;
+                /** Role tampilan CMS hasil pemetaan role backend (null bila belum dipetakan). */
+                staffRole: StaffRole | null;
             };
         };
         flashDataType: {
@@ -19,6 +22,8 @@ declare module '@inertiajs/core' {
                 message: string;
                 verificationUrl: string | null;
             };
+            /** Baris file rombongan yang dilewati saat impor. */
+            skippedRows?: { row: number; nik: string; name: string; reason: string }[];
         };
     }
 }

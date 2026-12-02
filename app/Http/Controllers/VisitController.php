@@ -2,6 +2,8 @@
 
 namespace App\Http\Controllers;
 
+use App\Enums\VisitPurpose;
+use App\Enums\VisitStatus;
 use App\Models\PatientVisit;
 use App\Services\Meidac\CurrentPatient;
 use Illuminate\Http\RedirectResponse;
@@ -31,14 +33,14 @@ class VisitController extends Controller
     public function store(Request $request): RedirectResponse
     {
         $data = $request->validate([
-            'purpose' => ['required', Rule::in(PatientVisit::PURPOSES)],
+            'purpose' => ['required', Rule::in(VisitPurpose::portalValues())],
         ]);
 
         $visit = PatientVisit::create([
-            'patient_id' => $this->patient->id(),
-            'patient_name' => $this->patient->name(),
+            ...$this->patient->visitSnapshot(),
+            'source' => PatientVisit::SOURCE_PORTAL,
             'purpose' => $data['purpose'],
-            'status' => PatientVisit::STATUS_WAITING_CONSENT,
+            'status' => VisitStatus::WaitingConsent,
             'visit_date' => today(),
         ]);
 
