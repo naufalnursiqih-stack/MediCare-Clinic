@@ -1,0 +1,22 @@
+# Dipasang/dibangun ulang oleh Vercel saat build
+/vendor
+/node_modules
+/public/build
+/public/hot
+
+# Data & konfigurasi lokal (jangan ikut terunggah)
+.env
+.env.*
+!.env.example
+/database/*.sqlite
+/storage/logs/*
+/storage/framework/sessions/*
+/storage/framework/views/*
+/storage/framework/cache/data/*
+
+# Tidak dibutuhkan saat aplikasi berjalan
+/tests
+/Reverensi UI
+/.claude
+/.agents
+/.codex
