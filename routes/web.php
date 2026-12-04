@@ -36,6 +36,7 @@ Route::get('/verify-email', [PatientRegisterController::class, 'verifyEmail'])->
 Route::middleware('api.auth:patient')->group(function () {
     Route::get('/profil', [PatientProfileController::class, 'show'])->name('patient.profile');
     Route::patch('/profil', [PatientProfileController::class, 'update']);
+    Route::post('/profil/foto', [PatientProfileController::class, 'updatePhoto'])->name('patient.photo');
 
     // Alur kunjungan: tujuan → persetujuan → antrean
     Route::get('/tujuan', [VisitController::class, 'create'])->name('visit.create');
@@ -69,6 +70,7 @@ Route::prefix('cms')->name('cms.')->group(function () {
         // Data pasien dipakai semua role (Front Office mendaftarkan, Poli MCU melihat riwayat).
         Route::middleware('staff.role:front_office,poli_mcu')->group(function () {
             Route::resource('patients', Cms\PatientController::class)->except(['destroy']);
+            Route::post('patients/{patient}/foto', [Cms\PatientPhotoController::class, 'store'])->whereNumber('patient')->name('patients.photo');
             Route::get('kunjungan/{visit}/slip', [FrontOffice\QueueController::class, 'slip'])->name('visits.slip');
             Route::get('poli-mcu/sertifikat/{visit}', [PoliMcu\ResumeController::class, 'certificate'])->name('poli-mcu.certificate');
         });
@@ -85,7 +87,8 @@ Route::prefix('cms')->name('cms.')->group(function () {
             Route::post('pendaftaran/{visit}/verifikasi', [FrontOffice\RegistrationController::class, 'verify'])->name('registration.verify');
 
             Route::get('antrian', [FrontOffice\QueueController::class, 'index'])->name('queue');
-            Route::patch('antrian/{visit}/selesai', [FrontOffice\QueueController::class, 'finish'])->name('queue.finish');
+            Route::get('antrian/{visit}/antropometri', [FrontOffice\AnthropometryController::class, 'edit'])->name('anthropometry.edit');
+            Route::put('antrian/{visit}/antropometri', [FrontOffice\AnthropometryController::class, 'update'])->name('anthropometry.update');
 
             Route::get('rombongan/template', [FrontOffice\BatchController::class, 'template'])->name('batches.template');
             Route::resource('rombongan', FrontOffice\BatchController::class)

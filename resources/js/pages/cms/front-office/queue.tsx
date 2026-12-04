@@ -1,5 +1,5 @@
 import { Link, router } from '@inertiajs/react';
-import { CheckCircle2, Plus, Printer, Search } from 'lucide-react';
+import { Plus, Printer, Ruler, Search } from 'lucide-react';
 import { useMemo, useState } from 'react';
 
 import { EmptyState, FitBadge, ProgressBar, QueueNumber, Segmented, StationChips, VisitStatusBadge } from '@/components/cms/clinic-ui';
@@ -8,7 +8,8 @@ import { inputClass } from '@/components/form/input-styles';
 import CmsLayout from '@/layouts/cms-layout';
 import { buttonClass } from '@/lib/cms';
 import { durationSince, formatTime } from '@/lib/clinic';
-import type { Visit, VisitPurpose } from '@/types/clinic';
+import { cn, formatCurrency } from '@/lib/utils';
+import type { Visit } from '@/types/clinic';
 
 type QueueProps = {
     date: string;
@@ -16,12 +17,10 @@ type QueueProps = {
     stationLoad: { code: string; short: string; label: string; waiting: number; inProgress: number; done: number }[];
 };
 
-type PurposeFilter = 'ALL' | VisitPurpose;
 type StatusFilter = 'ACTIVE' | 'WAITING' | 'IN_PROGRESS' | 'DONE' | 'ALL';
 
-/** Antrean & routing: posisi setiap pasien di stasiun pemeriksaan + cetak ulang slip. */
+/** Antrean & routing: posisi setiap peserta di stasiun pemeriksaan, status antropometri, dan cetak ulang slip. */
 export default function Queue({ date, visits, stationLoad }: QueueProps) {
-    const [purpose, setPurpose] = useState<PurposeFilter>('ALL');
     const [status, setStatus] = useState<StatusFilter>('ACTIVE');
     const [keyword, setKeyword] = useState('');
 
@@ -30,13 +29,10 @@ export default function Queue({ date, visits, stationLoad }: QueueProps) {
 
         return visits.filter(
             (visit) =>
-                (purpose === 'ALL' || visit.purpose === purpose) &&
                 (status === 'ALL' || (status === 'ACTIVE' ? visit.status !== 'DONE' : visit.status === status)) &&
                 (!query || `${visit.queueNumber} ${visit.patient.name}`.toLowerCase().includes(query)),
         );
-    }, [visits, purpose, status, keyword]);
-
-    const count = (value: PurposeFilter) => visits.filter((visit) => value === 'ALL' || visit.purpose === value).length;
+    }, [visits, status, keyword]);
 
     return (
         <CmsLayout
@@ -75,16 +71,6 @@ export default function Queue({ date, visits, stationLoad }: QueueProps) {
             <Panel>
                 <div className="mb-4 flex flex-col gap-3 lg:flex-row lg:items-center">
                     <Segmented
-                        value={purpose}
-                        onChange={setPurpose}
-                        options={[
-                            { value: 'ALL', label: `Semua (${count('ALL')})` },
-                            { value: 'MCU', label: `MCU (${count('MCU')})` },
-                            { value: 'GENERAL', label: `Berobat (${count('GENERAL')})` },
-                            { value: 'CONTROL', label: `Kontrol (${count('CONTROL')})` },
-                        ]}
-                    />
-                    <Segmented
                         value={status}
                         onChange={setStatus}
                         size="sm"
@@ -111,7 +97,7 @@ export default function Queue({ date, visits, stationLoad }: QueueProps) {
                                 <tr className="border-b border-line text-xs tracking-wide text-slate-500 uppercase">
                                     <th className="px-3 py-3">No.</th>
                                     <th className="px-3 py-3">Pasien</th>
-                                    <th className="px-3 py-3">Layanan</th>
+                                    <th className="px-3 py-3">Paket</th>
                                     <th className="px-3 py-3">Progres stasiun</th>
                                     <th className="px-3 py-3">Datang</th>
                                     <th className="px-3 py-3">Status</th>
@@ -122,7 +108,7 @@ export default function Queue({ date, visits, stationLoad }: QueueProps) {
                                 {rows.map((visit) => (
                                     <tr key={visit.id} className="align-top hover:bg-slate-50/60">
                                         <td className="px-3 py-3">
-                                            <QueueNumber value={visit.queueNumber} purpose={visit.purpose} />
+                                            <QueueNumber value={visit.queueNumber} />
                                         </td>
                                         <td className="px-3 py-3">
                                             <p className="font-semibold text-navy">{visit.patient.name}</p>
@@ -132,8 +118,11 @@ export default function Queue({ date, visits, stationLoad }: QueueProps) {
                                             </p>
                                         </td>
                                         <td className="px-3 py-3">
-                                            <p className="font-medium text-navy">{visit.purpose === 'MCU' ? visit.packageName : visit.destinationPoli}</p>
-                                            <p className="text-xs text-slate-500">{visit.purpose === 'MCU' ? `MCU ${visit.mcuTypeLabel}` : visit.complaint}</p>
+                                            <p className="font-medium text-navy">{visit.packageName ?? '-'}</p>
+                                            <p className="text-xs text-slate-500">
+                                                MCU {visit.mcuTypeLabel}
+                                                {visit.includesTreadmill && ` · + Treadmill${visit.treadmillPrice ? ` (${formatCurrency(visit.treadmillPrice)})` : ''}`}
+                                            </p>
                                         </td>
                                         <td className="px-3 py-3">
                                             {visit.stations && visit.stations.length > 0 ? (
@@ -154,16 +143,17 @@ export default function Queue({ date, visits, stationLoad }: QueueProps) {
                                         </td>
                                         <td className="px-3 py-3">
                                             <div className="flex justify-end gap-1">
-                                                {visit.purpose !== 'MCU' && visit.status !== 'DONE' && (
-                                                    <button
-                                                        type="button"
-                                                        title="Tandai selesai"
-                                                        onClick={() => router.patch(`/cms/front-office/antrian/${visit.id}/selesai`, {}, { preserveScroll: true })}
-                                                        className="rounded-lg p-2 text-slate-400 hover:bg-emerald-50 hover:text-emerald-600"
-                                                    >
-                                                        <CheckCircle2 size={16} />
-                                                    </button>
-                                                )}
+                                                <Link
+                                                    href={`/cms/front-office/antrian/${visit.id}/antropometri`}
+                                                    title={visit.hasMeasurements ? 'Ubah antropometri' : 'Antropometri belum diukur'}
+                                                    className={cn(
+                                                        'inline-flex items-center gap-1 rounded-lg p-2 text-xs font-semibold',
+                                                        visit.hasMeasurements ? 'text-slate-400 hover:bg-slate-50 hover:text-primary' : 'bg-amber-50 text-amber-700 hover:bg-amber-100',
+                                                    )}
+                                                >
+                                                    <Ruler size={16} />
+                                                    {!visit.hasMeasurements && 'Ukur'}
+                                                </Link>
                                                 <Link href={`/cms/kunjungan/${visit.id}/slip`} title="Cetak ulang slip" className="rounded-lg p-2 text-slate-400 hover:bg-slate-50 hover:text-primary">
                                                     <Printer size={16} />
                                                 </Link>

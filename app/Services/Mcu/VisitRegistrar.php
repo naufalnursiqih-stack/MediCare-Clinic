@@ -2,27 +2,46 @@
 
 namespace App\Services\Mcu;
 
+use App\Enums\McuStation;
 use App\Enums\McuType;
 use App\Enums\StationStatus;
 use App\Enums\VisitPurpose;
 use App\Enums\VisitStatus;
 use App\Models\PatientVisit;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
 /**
- * Mendaftarkan kunjungan ke antrean klinik (Front Office):
- * nomor antrean, paket MCU + harga kontrak, dan rute stasiun pemeriksaan.
+ * Mendaftarkan kunjungan MCU ke antrean klinik (Front Office):
+ * nomor antrean, paket MCU + harga kontrak, tambahan treadmill, antropometri, dan rute stasiun.
+ *
+ * @phpstan-type VisitData array{mcu_type?: string|null, mcu_package_id?: int|string|null, work_area?: string|null, include_treadmill?: bool|null, measurements?: array<string, mixed>|null, measured_by?: string|null}
  */
 class VisitRegistrar
 {
-    public function __construct(private readonly McuPackageCatalog $packages) {}
+    public function __construct(
+        private readonly McuPackageCatalog $packages,
+        private readonly Anthropometry $anthropometry,
+    ) {}
+
+    /**
+     * Treadmill otomatis dicentang untuk peserta berumur 30 tahun ke atas (lihat config/clinic.php).
+     */
+    public static function suggestsTreadmill(Carbon|string|null $birthDate): bool
+    {
+        if ($birthDate === null || $birthDate === '') {
+            return false;
+        }
+
+        return Carbon::parse($birthDate)->age >= (int) config('clinic.treadmill_min_age');
+    }
 
     /**
      * Kunjungan baru dari meja pendaftaran atau check-in rombongan.
      *
      * @param  array<string, mixed>  $snapshot  data pasien (lihat PatientSnapshot)
-     * @param  array{purpose: string, mcu_type?: string|null, mcu_package_id?: int|null, destination_poli?: string|null, complaint?: string|null, work_area?: string|null}  $data
+     * @param  VisitData  $data
      */
     public function register(array $snapshot, array $data, string $source): PatientVisit
     {
@@ -34,20 +53,15 @@ class VisitRegistrar
                 'status' => VisitStatus::Waiting,
             ]);
 
-            $this->applyVisitData($visit, $data);
-            $visit->assignQueueNumber();
-            $visit->save();
-            $this->createStations($visit);
-
-            return $visit;
+            return $this->complete($visit, $data);
         });
     }
 
     /**
      * Verifikasi kunjungan dari portal pasien yang sudah mengisi persetujuan:
-     * Front Office melengkapi paket/poli, lalu pasien masuk antrean stasiun.
+     * Front Office melengkapi paket & antropometri, lalu pasien masuk antrean stasiun.
      *
-     * @param  array{purpose: string, mcu_type?: string|null, mcu_package_id?: int|null, destination_poli?: string|null, complaint?: string|null, work_area?: string|null}  $data
+     * @param  VisitData  $data
      */
     public function verifyPortalVisit(PatientVisit $visit, array $data): PatientVisit
     {
@@ -57,62 +71,83 @@ class VisitRegistrar
 
         return DB::transaction(function () use ($visit, $data) {
             $visit->status = VisitStatus::Waiting;
-            $this->applyVisitData($visit, $data);
-            $visit->assignQueueNumber();
-            $visit->save();
-            $this->createStations($visit);
 
-            return $visit;
+            return $this->complete($visit, $data);
         });
     }
 
     /**
-     * @param  array<string, mixed>  $data
+     * @param  VisitData  $data
      */
-    private function applyVisitData(PatientVisit $visit, array $data): void
+    private function complete(PatientVisit $visit, array $data): PatientVisit
     {
-        $purpose = VisitPurpose::from($data['purpose']);
+        $this->applyPackage($visit, $data);
+        $stations = $this->packages->stationsFor((int) $visit->mcu_package_id);
+        $this->applyTreadmill($visit, $data['include_treadmill'] ?? null, $stations);
 
-        $visit->purpose = $purpose;
-        $visit->registered_at = now();
-        $visit->work_area = $data['work_area'] ?? $visit->work_area;
-        $visit->complaint = $data['complaint'] ?? null;
-        $visit->destination_poli = match ($purpose) {
-            VisitPurpose::Mcu => 'Poli MCU',
-            VisitPurpose::General => 'Poli Umum',
-            VisitPurpose::Control => $data['destination_poli'] ?? 'Poli Umum',
-        };
+        $visit->assignQueueNumber();
+        $visit->save();
+        $this->createStations($visit, $stations);
 
-        if ($purpose !== VisitPurpose::Mcu) {
-            $visit->mcu_type = null;
-            $visit->mcu_package_id = null;
-            $visit->mcu_package_name = null;
-            $visit->package_price = null;
-
-            return;
+        if (! empty($data['measurements'])) {
+            $this->anthropometry->record($visit, $data['measurements'], $data['measured_by'] ?? null);
         }
 
+        return $visit;
+    }
+
+    /**
+     * @param  VisitData  $data
+     */
+    private function applyPackage(PatientVisit $visit, array $data): void
+    {
         $package = $this->packages->find((int) ($data['mcu_package_id'] ?? 0), $visit->company_id);
 
         if ($package === null) {
             throw ValidationException::withMessages(['mcu_package_id' => 'Paket MCU tidak ditemukan atau tidak aktif.']);
         }
 
+        $visit->purpose = VisitPurpose::Mcu;
+        $visit->destination_poli = 'Poli MCU';
+        $visit->registered_at = now();
+        $visit->work_area = $data['work_area'] ?? $visit->work_area ?? 'SURFACE';
         $visit->mcu_type = McuType::from($data['mcu_type'] ?? McuType::Annual->value);
         $visit->mcu_package_id = $package['id'];
         $visit->mcu_package_name = $package['name'];
         $visit->package_price = (string) $package['price'];
     }
 
-    private function createStations(PatientVisit $visit): void
+    /**
+     * Tambahan treadmill: bila tidak dipilih petugas, mengikuti umur peserta.
+     * Paket yang sudah berisi treadmill tidak dikenai biaya tambahan.
+     *
+     * @param  array<int, McuStation>  $stations
+     */
+    private function applyTreadmill(PatientVisit $visit, ?bool $include, array $stations): void
+    {
+        $includedInPackage = in_array(McuStation::Treadmill, $stations, true);
+
+        $visit->includes_treadmill = $includedInPackage || ($include ?? self::suggestsTreadmill($visit->birth_date));
+        $visit->treadmill_price = $visit->includes_treadmill && ! $includedInPackage
+            ? (string) config('clinic.treadmill_price')
+            : null;
+    }
+
+    /**
+     * @param  array<int, McuStation>  $stations  stasiun dari isi paket
+     */
+    private function createStations(PatientVisit $visit, array $stations): void
     {
         $visit->stations()->delete();
 
-        if (! $visit->isMcu()) {
-            return;
+        if ($visit->includes_treadmill && ! in_array(McuStation::Treadmill, $stations, true)) {
+            $stations[] = McuStation::Treadmill;
         }
 
-        foreach ($this->packages->stationsFor((int) $visit->mcu_package_id) as $index => $station) {
+        // Urutan rute mengikuti urutan case McuStation.
+        $ordered = array_values(array_filter(McuStation::cases(), fn (McuStation $station) => in_array($station, $stations, true)));
+
+        foreach ($ordered as $index => $station) {
             $visit->stations()->create([
                 'station' => $station,
                 'sequence' => $index + 1,

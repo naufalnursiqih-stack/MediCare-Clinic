@@ -3,7 +3,7 @@
 namespace App\Http\Controllers\Cms\FrontOffice;
 
 use App\Enums\McuType;
-use App\Enums\VisitPurpose;
+use App\Enums\VisitStatus;
 use App\Http\Controllers\Cms\CmsController;
 use App\Models\McuBatch;
 use App\Models\McuBatchParticipant;
@@ -147,6 +147,25 @@ class BatchController extends CmsController
             throw ValidationException::withMessages(['participant' => 'Check-in hanya bisa dilakukan pada tanggal kedatangan rombongan.']);
         }
 
+        // Peserta yang hari ini sudah punya kunjungan (mis. daftar lewat portal) tidak dibuatkan antrean kedua.
+        $openVisit = PatientVisit::query()
+            ->whereDate('visit_date', today())
+            ->where('nik', $participant->nik)
+            ->where('status', '!=', VisitStatus::Done)
+            ->latest()
+            ->first();
+
+        if ($openVisit !== null && ! in_array($openVisit->status, VisitStatus::queued(), true)) {
+            throw ValidationException::withMessages(['participant' => "{$participant->full_name} sudah membuat kunjungan di portal. Verifikasi lewat menu Pendaftaran."]);
+        }
+
+        if ($openVisit !== null) {
+            $participant->update(['arrived_at' => now(), 'patient_visit_id' => $openVisit->id]);
+            Inertia::flash('success', "{$participant->full_name} sudah terdaftar hari ini · antrean {$openVisit->queue_number}");
+
+            return back();
+        }
+
         $package = $this->packages->optionsFor($batch->company_id, $participant->gender)['options'][0] ?? null;
 
         if ($package === null) {
@@ -154,7 +173,6 @@ class BatchController extends CmsController
         }
 
         $visit = $this->registrar->register($this->snapshotFor($batch, $participant), [
-            'purpose' => VisitPurpose::Mcu->value,
             'mcu_type' => $batch->mcu_type->value,
             'mcu_package_id' => $package['id'],
             'work_area' => $participant->work_area ?? 'SURFACE',

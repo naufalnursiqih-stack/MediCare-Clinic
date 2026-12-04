@@ -3,7 +3,8 @@
 namespace App\Enums;
 
 /**
- * Jenis kunjungan. Nomor antrean dipisahkan per jenis (M-, U-, K-).
+ * Jenis kunjungan. Klinik saat ini hanya melayani MCU (pilihan jenis kunjungan sudah dihapus);
+ * Berobat & Kontrol dipertahankan agar data lama tetap terbaca. Nomor antrean per jenis (M-, U-, K-).
  */
 enum VisitPurpose: string
 {
@@ -27,15 +28,5 @@ enum VisitPurpose: string
             self::General => 'U',
             self::Control => 'K',
         };
-    }
-
-    /**
-     * Jenis kunjungan yang bisa dipilih pasien sendiri di portal.
-     *
-     * @return array<int, string>
-     */
-    public static function portalValues(): array
-    {
-        return [self::Mcu->value, self::General->value];
     }
 }

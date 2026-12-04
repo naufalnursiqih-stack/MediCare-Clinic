@@ -21,7 +21,7 @@ class PatientVisitFactory extends Factory
             'patient_id' => fake()->numberBetween(1, 1000),
             'patient_name' => fake()->name(),
             'source' => PatientVisit::SOURCE_PORTAL,
-            'purpose' => fake()->randomElement([VisitPurpose::Mcu, VisitPurpose::General]),
+            'purpose' => VisitPurpose::Mcu,
             'status' => VisitStatus::WaitingConsent,
             'visit_date' => today(),
         ];

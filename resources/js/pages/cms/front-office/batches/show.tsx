@@ -46,6 +46,7 @@ export default function BatchShow({ batch, participants }: BatchShowProps) {
     const { flash } = usePage();
     const [keyword, setKeyword] = useState('');
     const [checkingIn, setCheckingIn] = useState<number | null>(null);
+    const [checkInError, setCheckInError] = useState('');
 
     const rows = useMemo(() => {
         const query = keyword.trim().toLowerCase();
@@ -56,7 +57,11 @@ export default function BatchShow({ batch, participants }: BatchShowProps) {
     function checkIn(participant: Participant) {
         router.post(`/cms/front-office/rombongan/${batch.id}/peserta/${participant.id}/hadir`, {}, {
             preserveScroll: true,
-            onStart: () => setCheckingIn(participant.id),
+            onStart: () => {
+                setCheckingIn(participant.id);
+                setCheckInError('');
+            },
+            onError: (errors) => setCheckInError(Object.values(errors)[0] ?? 'Check-in gagal. Silakan coba lagi.'),
             onFinish: () => setCheckingIn(null),
         });
     }
@@ -77,6 +82,12 @@ export default function BatchShow({ batch, participants }: BatchShowProps) {
                 </>
             }
         >
+            {checkInError && (
+                <div role="alert" className="mb-6 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+                    {checkInError}
+                </div>
+            )}
+
             {flash.skippedRows && flash.skippedRows.length > 0 && (
                 <div className="mb-6 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">
                     <p className="flex items-center gap-2 font-semibold">

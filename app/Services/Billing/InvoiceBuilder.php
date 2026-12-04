@@ -104,6 +104,17 @@ class InvoiceBuilder
             ->values()
             ->all();
 
+        // Tambahan treadmill ditagihkan sebagai baris tersendiri.
+        $treadmillVisits = $visits->filter(fn (PatientVisit $visit) => $visit->treadmill_price !== null);
+
+        $treadmillVisits->groupBy(fn (PatientVisit $visit) => (string) $visit->treadmill_price)->each(function (Collection $group) use (&$lines) {
+            $lines[] = [
+                'description' => 'Tambahan Treadmill',
+                'quantity' => $group->count(),
+                'price' => (float) $group->first()->treadmill_price,
+            ];
+        });
+
         return [
             'companyId' => (int) $visits->first()->company_id,
             'companyName' => (string) $visits->first()->company_name,

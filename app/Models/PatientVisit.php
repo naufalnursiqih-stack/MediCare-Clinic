@@ -38,6 +38,8 @@ use Illuminate\Support\Facades\DB;
  * @property int|null $mcu_package_id
  * @property string|null $mcu_package_name
  * @property string|null $package_price
+ * @property bool $includes_treadmill
+ * @property string|null $treadmill_price null bila treadmill tidak dipilih atau sudah termasuk paket
  * @property int|null $company_invoice_id
  * @property string|null $destination_poli
  * @property string|null $complaint
@@ -79,6 +81,8 @@ class PatientVisit extends Model
         'mcu_package_id',
         'mcu_package_name',
         'package_price',
+        'includes_treadmill',
+        'treadmill_price',
         'destination_poli',
         'complaint',
         'status',
@@ -98,6 +102,8 @@ class PatientVisit extends Model
             'company_id' => 'integer',
             'mcu_package_id' => 'integer',
             'package_price' => 'decimal:2',
+            'includes_treadmill' => 'boolean',
+            'treadmill_price' => 'decimal:2',
             'purpose' => VisitPurpose::class,
             'mcu_type' => McuType::class,
             'status' => VisitStatus::class,
@@ -169,9 +175,30 @@ class PatientVisit extends Model
         return $this->consented_at !== null;
     }
 
+    /**
+     * Persetujuan portal hanya diminta selama kunjungan masih menunggu persetujuan.
+     * Kunjungan walk-in dari Front Office sudah berjalan, jadi tidak perlu persetujuan portal.
+     */
+    public function needsConsent(): bool
+    {
+        return $this->status === VisitStatus::WaitingConsent && ! $this->hasConsented();
+    }
+
     public function isMcu(): bool
     {
         return $this->purpose === VisitPurpose::Mcu;
+    }
+
+    /**
+     * Total biaya kunjungan: harga paket + tambahan treadmill.
+     */
+    public function totalPrice(): ?float
+    {
+        if ($this->package_price === null) {
+            return null;
+        }
+
+        return (float) $this->package_price + (float) ($this->treadmill_price ?? 0);
     }
 
     /**
@@ -220,6 +247,9 @@ class PatientVisit extends Model
     /**
      * Nomor antrean berurutan per tanggal dan jenis kunjungan, contoh: M-001, U-002, K-001.
      * Dipanggil di dalam transaksi.
+     *
+     * Baris dikunci lalu nilai terbesar dihitung di PHP, karena PostgreSQL menolak
+     * `SELECT MAX(...) FOR UPDATE` (FOR UPDATE tidak boleh dipakai bersama fungsi agregat).
      */
     public function assignQueueNumber(): void
     {
@@ -231,7 +261,8 @@ class PatientVisit extends Model
             ->whereDate('visit_date', $this->visit_date)
             ->where('purpose', $this->purpose)
             ->lockForUpdate()
-            ->max('queue_sequence');
+            ->pluck('queue_sequence')
+            ->max();
 
         $this->queue_sequence = ((int) $lastSequence) + 1;
         $this->queue_number = sprintf('%s-%03d', $this->purpose->queuePrefix(), $this->queue_sequence);

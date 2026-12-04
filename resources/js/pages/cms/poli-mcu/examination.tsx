@@ -1,55 +1,57 @@
 import { Link, useForm } from '@inertiajs/react';
-import { ArrowLeft, ArrowRight, CheckCircle2, Eye, LoaderCircle } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
+import { CheckCircle2, LoaderCircle } from 'lucide-react';
+import type { ReactNode } from 'react';
 
-import { AutoBox, EmptyState, FitBadge, PillToggleList, QueueNumber, Segmented, StationChips } from '@/components/cms/clinic-ui';
+import { AnthropometrySummary } from '@/components/cms/anthropometry';
+import { EmptyState, FitBadge, PillToggleList, QueueNumber, RequirementTag, Segmented, StationChips } from '@/components/cms/clinic-ui';
 import { DetailList, Panel } from '@/components/cms/ui';
 import FormField from '@/components/form/form-field';
 import { inputClass } from '@/components/form/input-styles';
 import CmsLayout from '@/layouts/cms-layout';
 import { buttonClass } from '@/lib/cms';
-import { bloodPressureCategory, bmiCategory, durationSince, genderLabel, waistLimit, workAreaLabel } from '@/lib/clinic';
+import { durationSince, genderLabel, workAreaLabel } from '@/lib/clinic';
 import { cn } from '@/lib/utils';
-import type { FitStatus, Visit } from '@/types/clinic';
+import type { FitStatus, Measurements, Visit } from '@/types/clinic';
+
+type Answer = { value: string | null; side: string | null; note: string | null };
+type Answers = Record<string, Answer>;
+
+type FormItem = { key: string; label: string; options: string[]; normal: string | null; sides: boolean; optional: boolean };
+type FormSection = { key: string; title: string; group: 'anamnesis' | 'physical'; optional: boolean; note: string | null; items: FormItem[] };
 
 type ExaminationData = {
-    height_cm: string | number | null;
-    weight_kg: string | number | null;
-    waist_cm: string | number | null;
-    systolic: string | number | null;
-    diastolic: string | number | null;
-    pulse: string | number | null;
-    respiration: string | number | null;
-    temperature: string | number | null;
     exposures: string[];
     ppe_usage: string;
     work_accident: string;
-    smoking: string;
-    alcohol: string;
-    medical_history: string[];
     complaint: string;
-    physical_findings: Record<string, string>;
+    anamnesis: Answers;
+    physical_exam: Answers;
+    odontogram: Record<string, string>;
+    other_notes: string;
+    control_date: string;
 };
 
 type ExaminationProps = {
     visit: Visit | null;
+    photo?: string | null;
+    measurements?: Measurements | null;
+    measuredBy?: string | null;
     examination?: ExaminationData;
-    heightFromPrevious?: boolean;
+    sections?: FormSection[];
+    teeth?: number[];
     lastResult?: { decision: FitStatus; label: string; date: string } | null;
     nextVisits: Visit[];
-    options?: { exposures: string[]; medicalHistory: string[]; systems: string[] };
+    exposureOptions?: string[];
 };
 
-const STEPS = ['Triage & Antropometri', 'Anamnesa Okupasi', 'Pemeriksaan Fisik'];
-
-const toneClass = { good: 'bg-emerald-50 text-emerald-700', warn: 'bg-amber-50 text-amber-700', crit: 'bg-red-50 text-red-700' };
+const SIDES = ['Kanan', 'Kiri', 'Kanan & Kiri'];
 
 /**
- * Pemeriksaan Poli MCU 3 langkah dalam satu layar.
- * Isi yang tidak normal saja — sisanya otomatis tercatat normal.
+ * Pemeriksaan Poli MCU dengan susunan formulir lama klinik.
+ * Item wajib sudah terisi nilai normal — dokter cukup mengubah yang tidak normal.
  */
-export default function Examination({ visit, examination, heightFromPrevious, lastResult, nextVisits, options }: ExaminationProps) {
-    if (!visit || !examination || !options) {
+export default function Examination({ visit, photo, measurements, measuredBy, examination, sections, teeth, lastResult, nextVisits, exposureOptions }: ExaminationProps) {
+    if (!visit || !examination || !sections || !teeth || !exposureOptions) {
         return (
             <CmsLayout title="Pemeriksaan Poli MCU">
                 <Panel>
@@ -66,14 +68,19 @@ export default function Examination({ visit, examination, heightFromPrevious, la
     }
 
     return (
-        <CmsLayout title="Pemeriksaan Poli MCU" description="Isi yang tidak normal saja — sisanya otomatis tercatat normal.">
-            <div className="grid gap-6 xl:grid-cols-[320px_1fr]">
-                <div className="space-y-6">
+        <CmsLayout title="Pemeriksaan Poli MCU" description="Isian wajib sudah bernilai normal — ubah hanya yang tidak normal. Isian opsional boleh dikosongkan.">
+            <div className="grid grid-cols-1 gap-6 xl:grid-cols-[300px_minmax(0,1fr)]">
+                <aside className="space-y-6 xl:sticky xl:top-6 xl:self-start">
                     <Panel>
-                        <p className="text-lg font-bold text-navy">{visit.patient.name}</p>
-                        <p className="text-xs text-slate-500">
-                            RM {visit.patient.medicalRecordNumber ?? '-'} · {visit.patient.age ?? '-'} th · {genderLabel(visit.patient.gender)}
-                        </p>
+                        <div className="flex gap-3">
+                            {photo && <img src={photo} alt={`Foto ${visit.patient.name}`} className="h-16 w-16 shrink-0 rounded-xl object-cover" />}
+                            <div className="min-w-0">
+                                <p className="text-lg font-bold text-navy">{visit.patient.name}</p>
+                                <p className="text-xs text-slate-500">
+                                    RM {visit.patient.medicalRecordNumber ?? '-'} · {visit.patient.age ?? '-'} th · {genderLabel(visit.patient.gender)}
+                                </p>
+                            </div>
+                        </div>
                         <div className="my-3 flex flex-wrap gap-2">
                             <QueueNumber value={visit.queueNumber} />
                             <span className="rounded-full bg-primary-soft px-2.5 py-1 text-xs font-semibold text-primary">{visit.mcuTypeLabel}</span>
@@ -91,10 +98,12 @@ export default function Examination({ visit, examination, heightFromPrevious, la
                         <StationChips stations={visit.stations ?? []} />
                     </Panel>
 
-                    <Panel title="Antrean berikutnya">
-                        {nextVisits.length === 0 ? (
-                            <p className="text-sm text-slate-500">Tidak ada antrean lain.</p>
-                        ) : (
+                    <Panel title="Antropometri (Front Office)">
+                        <AnthropometrySummary data={measurements ?? null} gender={visit.patient.gender} measuredBy={measuredBy} />
+                    </Panel>
+
+                    {nextVisits.length > 0 && (
+                        <Panel title="Antrean berikutnya">
                             <ul className="divide-y divide-slate-100">
                                 {nextVisits.map((next) => (
                                     <li key={next.id}>
@@ -106,255 +115,272 @@ export default function Examination({ visit, examination, heightFromPrevious, la
                                     </li>
                                 ))}
                             </ul>
-                        )}
-                    </Panel>
-                </div>
+                        </Panel>
+                    )}
+                </aside>
 
-                <ExaminationForm key={visit.id} visit={visit} initial={examination} heightFromPrevious={!!heightFromPrevious} options={options} />
+                <ExaminationForm key={visit.id} visit={visit} initial={examination} sections={sections} teeth={teeth} exposureOptions={exposureOptions} />
             </div>
         </CmsLayout>
     );
 }
 
-function ExaminationForm({ visit, initial, heightFromPrevious, options }: { visit: Visit; initial: ExaminationData; heightFromPrevious: boolean; options: NonNullable<ExaminationProps['options']> }) {
-    const [step, setStep] = useState(0);
-    const form = useForm<ExaminationData>({ ...initial, physical_findings: { ...initial.physical_findings } });
+type ExaminationFormProps = { visit: Visit; initial: ExaminationData; sections: FormSection[]; teeth: number[]; exposureOptions: string[] };
+
+function ExaminationForm({ visit, initial, sections, teeth, exposureOptions }: ExaminationFormProps) {
+    const form = useForm<ExaminationData>(initial);
+    const errors = form.errors as Record<string, string | undefined>;
+    const field = (group: FormSection['group']) => (group === 'anamnesis' ? 'anamnesis' : 'physical_exam');
+
+    function setAnswers(group: FormSection['group'], answers: Answers) {
+        form.setData(field(group), answers);
+    }
+
+    function setAnswer(group: FormSection['group'], key: string, answer: Partial<Answer>) {
+        const current = form.data[field(group)];
+        setAnswers(group, { ...current, [key]: { ...(current[key] ?? { value: null, side: null, note: null }), ...answer } });
+    }
 
     function submit() {
         form.put(`/cms/poli-mcu/pemeriksaan/${visit.id}`, {
-            onError: (errors) => {
-                const triageFields = ['height_cm', 'weight_kg', 'waist_cm', 'systolic', 'diastolic', 'pulse', 'respiration', 'temperature'];
-                if (Object.keys(errors).some((field) => triageFields.includes(field))) setStep(0);
+            preserveScroll: true,
+            onError: (fieldErrors) => {
+                // Error item formulir berbentuk "physical_exam.<item>.value"; gulir ke item pertama yang bermasalah.
+                const itemKey = Object.keys(fieldErrors)[0]?.split('.')[1];
+                if (itemKey) document.getElementById(`field-${itemKey}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
             },
         });
     }
 
-    const stepContent = [
-        <TriageStep key="triage" form={form} gender={visit.patient.gender} heightFromPrevious={heightFromPrevious} />,
-        <AnamnesisStep key="anamnesis" form={form} visit={visit} options={options} />,
-        <PhysicalStep key="physical" form={form} systems={options.systems} />,
-    ];
+    const renderSection = (section: FormSection, extra?: ReactNode) => (
+        <ExamSection
+            key={section.key}
+            section={section}
+            answers={form.data[field(section.group)]}
+            errors={errors}
+            errorPrefix={field(section.group)}
+            onAnswer={(key, answer) => setAnswer(section.group, key, answer)}
+            onAllNormal={(answers) => setAnswers(section.group, answers)}
+        >
+            {extra}
+        </ExamSection>
+    );
+
+    const anamnesisSections = sections.filter((section) => section.group === 'anamnesis');
+    const physicalSections = sections.filter((section) => section.group === 'physical');
 
     return (
-        <div className="rounded-2xl border border-line bg-white shadow-sm">
-            <div className="grid grid-cols-3 border-b border-line">
-                {STEPS.map((label, index) => (
-                    <button
-                        key={label}
-                        type="button"
-                        onClick={() => setStep(index)}
-                        className={cn(
-                            'flex items-center gap-2 px-4 py-3 text-left text-sm font-semibold transition',
-                            index === step ? 'border-b-2 border-primary text-primary' : 'text-slate-500 hover:text-navy',
-                        )}
-                    >
-                        <span className={cn('flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs', index < step ? 'bg-emerald-500 text-white' : index === step ? 'bg-primary text-white' : 'bg-slate-100')}>
-                            {index + 1}
-                        </span>
-                        <span className="hidden sm:inline">{label}</span>
-                    </button>
-                ))}
-            </div>
-
-            <div className="p-5 sm:p-6">{stepContent[step]}</div>
-
-            <div className="flex items-center justify-between gap-3 border-t border-line px-5 py-4">
-                <span className="text-xs text-slate-500">Langkah {step + 1} dari 3</span>
-                <div className="flex gap-2">
-                    {step > 0 && (
-                        <button type="button" onClick={() => setStep(step - 1)} className={buttonClass.secondary}>
-                            <ArrowLeft size={16} />
-                            Kembali
-                        </button>
+        <div className="space-y-6">
+            <div className="rounded-2xl border border-line bg-white shadow-sm">
+                <h2 className="rounded-t-2xl bg-primary px-5 py-3 text-base font-bold text-white">A. Anamnesa</h2>
+                <div className="space-y-6 p-5">
+                    {anamnesisSections.map((section) =>
+                        renderSection(
+                            section,
+                            section.key === 'keluhan' && (
+                                <FormField id="complaint" label={<>Keluhan lain<RequirementTag optional /></>} error={form.errors.complaint}>
+                                    <input id="complaint" value={form.data.complaint} onChange={(event) => form.setData('complaint', event.target.value)} placeholder="Kosongkan bila tidak ada" className={inputClass(form.errors.complaint)} />
+                                </FormField>
+                            ),
+                        ),
                     )}
-                    {step < 2 ? (
-                        <button type="button" onClick={() => setStep(step + 1)} className={buttonClass.primary}>
-                            Lanjut
-                            <ArrowRight size={16} />
-                        </button>
-                    ) : (
-                        <button type="button" disabled={form.processing} onClick={submit} className={buttonClass.primary}>
-                            {form.processing ? <LoaderCircle size={16} className="animate-spin" /> : <CheckCircle2 size={16} />}
-                            Simpan & kirim ke stasiun berikut
-                        </button>
+
+                    <SectionShell title="Anamnesa Okupasi" note="Paparan dipilih otomatis dari jabatan & area kerja peserta.">
+                        <div className="space-y-4">
+                            <FormField id="exposures" label={<>Paparan di tempat kerja<RequirementTag optional /></>} error={form.errors.exposures}>
+                                <PillToggleList options={exposureOptions} selected={form.data.exposures} onChange={(values) => form.setData('exposures', values)} />
+                            </FormField>
+                            <div className="grid gap-4 sm:grid-cols-2">
+                                <FormField id="ppe_usage" label={<>Penggunaan APD<RequirementTag optional={false} /></>} error={form.errors.ppe_usage}>
+                                    <Segmented size="sm" value={form.data.ppe_usage} options={['Selalu', 'Kadang', 'Tidak'].map((value) => ({ value, label: value }))} onChange={(value) => form.setData('ppe_usage', value)} />
+                                </FormField>
+                                <FormField id="work_accident" label={<>Riwayat kecelakaan kerja<RequirementTag optional={false} /></>} error={form.errors.work_accident}>
+                                    <Segmented size="sm" value={form.data.work_accident} options={['Tidak', 'Ya'].map((value) => ({ value, label: value }))} onChange={(value) => form.setData('work_accident', value)} />
+                                </FormField>
+                            </div>
+                        </div>
+                    </SectionShell>
+                </div>
+            </div>
+
+            <div className="rounded-2xl border border-line bg-white shadow-sm">
+                <h2 className="rounded-t-2xl bg-primary px-5 py-3 text-base font-bold text-white">B. Pemeriksaan Fisik</h2>
+                <div className="space-y-6 p-5">
+                    {physicalSections.map((section, index) =>
+                        renderSection(
+                            { ...section, title: `${index + 1}. ${section.title}` },
+                            section.key === 'gigi' && (
+                                <Odontogram teeth={teeth} values={form.data.odontogram} onChange={(odontogram) => form.setData('odontogram', odontogram)} />
+                            ),
+                        ),
                     )}
-                </div>
-            </div>
-        </div>
-    );
-}
 
-type FormHelper = ReturnType<typeof useForm<ExaminationData>>;
-
-function NumberField({ form, name, label, unit, hint }: { form: FormHelper; name: keyof ExaminationData; label: string; unit: string; hint?: ReactNode }) {
-    return (
-        <FormField id={name} label={label} error={form.errors[name]}>
-            <div className="relative">
-                <input
-                    id={name}
-                    type="number"
-                    step="any"
-                    value={(form.data[name] as string | number | null) ?? ''}
-                    onChange={(event) => form.setData(name, event.target.value as never)}
-                    className={inputClass(form.errors[name], 'pr-14 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none')}
-                />
-                <span className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-xs text-slate-400">{unit}</span>
-            </div>
-            {hint}
-        </FormField>
-    );
-}
-
-function TriageStep({ form, gender, heightFromPrevious }: { form: FormHelper; gender: string | null; heightFromPrevious: boolean }) {
-    const height = Number(form.data.height_cm);
-    const weight = Number(form.data.weight_kg);
-    const waist = Number(form.data.waist_cm);
-    const systolic = Number(form.data.systolic);
-    const diastolic = Number(form.data.diastolic);
-    const pulse = Number(form.data.pulse);
-
-    const badge = (label: string, tone: keyof typeof toneClass) => <span className={cn('rounded-full px-2.5 py-1 text-xs font-semibold', toneClass[tone])}>{label}</span>;
-    const bmi = height && weight ? weight / (height / 100) ** 2 : null;
-
-    return (
-        <div className="grid gap-6 2xl:grid-cols-[1fr_300px]">
-            <div className="space-y-5">
-                <p className="text-sm font-semibold text-navy">Antropometri</p>
-                <div className="grid gap-4 sm:grid-cols-3">
-                    <NumberField form={form} name="height_cm" label="Tinggi badan" unit="cm" hint={heightFromPrevious && <p className="text-xs text-accent-dark">dari MCU sebelumnya</p>} />
-                    <NumberField form={form} name="weight_kg" label="Berat badan" unit="kg" />
-                    <NumberField form={form} name="waist_cm" label="Lingkar perut" unit="cm" />
-                </div>
-                <p className="text-sm font-semibold text-navy">Tanda vital</p>
-                <div className="grid gap-4 sm:grid-cols-3">
-                    <NumberField form={form} name="systolic" label="Sistolik" unit="mmHg" />
-                    <NumberField form={form} name="diastolic" label="Diastolik" unit="mmHg" />
-                    <NumberField form={form} name="pulse" label="Nadi" unit="x/mnt" />
-                    <NumberField form={form} name="respiration" label="Napas" unit="x/mnt" />
-                    <NumberField form={form} name="temperature" label="Suhu" unit="°C" />
+                    <SectionShell title={`${physicalSections.length + 1}. Lainnya`} optional>
+                        <div className="grid gap-4 sm:grid-cols-[1fr_220px]">
+                            <FormField id="other_notes" label={<>Catatan lain<RequirementTag optional /></>} error={form.errors.other_notes}>
+                                <textarea id="other_notes" rows={3} value={form.data.other_notes} onChange={(event) => form.setData('other_notes', event.target.value)} className={inputClass(form.errors.other_notes)} />
+                            </FormField>
+                            <FormField id="control_date" label={<>Tgl. kontrol<RequirementTag optional /></>} error={form.errors.control_date}>
+                                <input id="control_date" type="date" value={form.data.control_date} onChange={(event) => form.setData('control_date', event.target.value)} className={inputClass(form.errors.control_date)} />
+                                <p className="text-xs text-slate-500">Isi bila ada rencana kontrol.</p>
+                            </FormField>
+                        </div>
+                    </SectionShell>
                 </div>
             </div>
 
-            <div>
-                <p className="mb-2 text-sm font-semibold text-navy">Dihitung otomatis</p>
-                <AutoBox
-                    rows={[
-                        ['IMT', bmi ? <span key="bmi">{bmi.toFixed(1).replace('.', ',')} {badge(bmiCategory(bmi).label, bmiCategory(bmi).tone)}</span> : 'isi TB & BB'],
-                        ['Lingkar perut', waist ? (waist >= waistLimit(gender) ? badge(`Obesitas sentral (≥ ${waistLimit(gender)})`, 'warn') : badge('Normal', 'good')) : '-'],
-                        ['Tekanan darah', systolic && diastolic ? <span key="td">{systolic}/{diastolic} {badge(bloodPressureCategory(systolic, diastolic).label, bloodPressureCategory(systolic, diastolic).tone)}</span> : 'isi sistolik & diastolik'],
-                        ['Nadi', pulse ? (pulse > 100 ? badge('Takikardi', 'warn') : pulse < 60 ? badge('Bradikardi', 'warn') : badge('Normal', 'good')) : '-'],
-                    ]}
-                />
-                <p className="mt-3 flex gap-2 rounded-xl bg-primary-soft p-3 text-xs text-navy">
-                    <Eye size={16} className="shrink-0 text-primary" />
-                    Visus & buta warna diperiksa di stasiun Poli Mata, hasilnya masuk otomatis ke resume.
+            <div className="sticky bottom-4 z-10 flex items-center justify-between gap-3 rounded-2xl border border-line bg-white/95 px-5 py-4 shadow-lg backdrop-blur">
+                <p className="text-xs text-slate-500">
+                    {Object.keys(form.errors).length > 0 ? <span className="font-semibold text-red-600">Ada isian wajib yang belum lengkap.</span> : 'Temuan tidak normal ikut ke resume & usulan Fit to Work.'}
                 </p>
-            </div>
-        </div>
-    );
-}
-
-function AnamnesisStep({ form, visit, options }: { form: FormHelper; visit: Visit; options: NonNullable<ExaminationProps['options']> }) {
-    const choice = (name: 'ppe_usage' | 'work_accident' | 'smoking' | 'alcohol', values: string[]) => (
-        <Segmented value={form.data[name]} options={values.map((value) => ({ value, label: value }))} onChange={(value) => form.setData(name, value)} size="sm" />
-    );
-
-    return (
-        <div className="space-y-5">
-            <AutoBox
-                rows={[
-                    ['Perusahaan', visit.patient.companyName ?? 'Umum'],
-                    ['Jabatan · area kerja', `${visit.patient.jobPosition ?? '-'} · ${workAreaLabel(visit.patient.workArea)}`],
-                    ['Jenis MCU', visit.mcuTypeLabel ?? '-'],
-                ]}
-            />
-
-            <FormField id="exposures" label="Paparan di tempat kerja (dipilih otomatis dari jabatan & area)" error={form.errors.exposures}>
-                <PillToggleList options={options.exposures} selected={form.data.exposures} onChange={(values) => form.setData('exposures', values)} />
-            </FormField>
-
-            <div className="grid gap-5 sm:grid-cols-2">
-                <FormField id="ppe_usage" label="Penggunaan APD">
-                    {choice('ppe_usage', ['Selalu', 'Kadang', 'Tidak'])}
-                </FormField>
-                <FormField id="work_accident" label="Riwayat kecelakaan kerja">
-                    {choice('work_accident', ['Tidak', 'Ya'])}
-                </FormField>
-                <FormField id="smoking" label="Merokok">
-                    {choice('smoking', ['Tidak', 'Ya', 'Berhenti'])}
-                </FormField>
-                <FormField id="alcohol" label="Alkohol">
-                    {choice('alcohol', ['Tidak', 'Ya'])}
-                </FormField>
-            </div>
-
-            <FormField id="medical_history" label="Riwayat penyakit (pilih bila ada)" error={form.errors.medical_history}>
-                <PillToggleList options={options.medicalHistory} selected={form.data.medical_history} onChange={(values) => form.setData('medical_history', values)} />
-            </FormField>
-
-            <FormField id="complaint" label="Keluhan saat ini" error={form.errors.complaint}>
-                <input id="complaint" value={form.data.complaint} onChange={(event) => form.setData('complaint', event.target.value)} placeholder="Kosongkan bila tidak ada keluhan" className={inputClass(form.errors.complaint)} />
-            </FormField>
-        </div>
-    );
-}
-
-function PhysicalStep({ form, systems }: { form: FormHelper; systems: string[] }) {
-    const findings = form.data.physical_findings;
-    const abnormalCount = Object.keys(findings).length;
-
-    function setAbnormal(system: string, isAbnormal: boolean) {
-        const next = { ...findings };
-        if (isAbnormal) next[system] = next[system] ?? '';
-        else delete next[system];
-        form.setData('physical_findings', next);
-    }
-
-    return (
-        <div className="space-y-4">
-            <div className="flex flex-wrap items-center gap-3">
-                <p className="flex-1 text-sm text-slate-500">
-                    Semua sistem tercatat <b>Normal</b>. Klik <b>Abnormal</b> hanya pada yang ada temuan.
-                </p>
-                <button type="button" onClick={() => form.setData('physical_findings', {})} className={buttonClass.secondary}>
-                    <CheckCircle2 size={15} />
-                    Semua normal
+                <button type="button" disabled={form.processing} onClick={submit} className={buttonClass.primary}>
+                    {form.processing ? <LoaderCircle size={16} className="animate-spin" /> : <CheckCircle2 size={16} />}
+                    Simpan & kirim ke stasiun berikut
                 </button>
             </div>
+        </div>
+    );
+}
 
-            <ul className="divide-y divide-slate-100 rounded-xl border border-line">
-                {systems.map((system) => {
-                    const isAbnormal = system in findings;
+/** Kerangka satu bagian formulir: judul berwarna, penanda opsional, catatan. */
+function SectionShell({ title, optional = false, note, action, children }: { title: string; optional?: boolean; note?: string | null; action?: ReactNode; children: ReactNode }) {
+    return (
+        <section className="overflow-hidden rounded-xl border border-line">
+            <header className="flex flex-wrap items-center gap-2 bg-primary-soft px-4 py-2.5">
+                <h3 className="text-sm font-bold text-navy">
+                    {title}
+                    {optional && <RequirementTag optional />}
+                </h3>
+                {action && <div className="ml-auto">{action}</div>}
+            </header>
+            {note && <p className="border-b border-line bg-amber-50/60 px-4 py-2 text-xs text-amber-800">{note}</p>}
+            <div className="p-4">{children}</div>
+        </section>
+    );
+}
 
-                    return (
-                        <li key={system} className={cn('flex flex-wrap items-center gap-3 px-4 py-3', isAbnormal && 'bg-amber-50/50')}>
-                            <span className="min-w-48 flex-1 text-sm font-medium text-navy">{system}</span>
-                            <Segmented
-                                value={isAbnormal ? 'ABNORMAL' : 'NORMAL'}
-                                size="sm"
-                                options={[
-                                    { value: 'NORMAL', label: 'Normal' },
-                                    { value: 'ABNORMAL', label: 'Abnormal' },
-                                ]}
-                                onChange={(value) => setAbnormal(system, value === 'ABNORMAL')}
-                            />
-                            {isAbnormal && (
-                                <input
-                                    autoFocus
-                                    value={findings[system]}
-                                    onChange={(event) => form.setData('physical_findings', { ...findings, [system]: event.target.value })}
-                                    placeholder="Tuliskan temuan…"
-                                    className={inputClass(undefined, 'basis-full')}
-                                />
-                            )}
-                        </li>
-                    );
-                })}
-            </ul>
+type ExamSectionProps = {
+    section: FormSection;
+    answers: Answers;
+    errors: Record<string, string | undefined>;
+    errorPrefix: string;
+    onAnswer: (key: string, answer: Partial<Answer>) => void;
+    onAllNormal: (answers: Answers) => void;
+    children?: ReactNode;
+};
 
-            <p className={cn('rounded-xl p-3 text-sm', abnormalCount ? 'bg-amber-50 text-amber-800' : 'bg-emerald-50 text-emerald-800')}>
-                {abnormalCount ? `${abnormalCount} temuan akan ikut ke resume & usulan Fit to Work.` : 'Tidak ada temuan — hasil fisik: dalam batas normal.'}
+function ExamSection({ section, answers, errors, errorPrefix, onAnswer, onAllNormal, children }: ExamSectionProps) {
+    const normalItems = section.items.filter((item) => item.normal !== null);
+    const isAllNormal = normalItems.every((item) => {
+        const value = answers[item.key]?.value ?? null;
+        return item.optional ? value === null || value === item.normal : value === item.normal;
+    });
+
+    function markAllNormal() {
+        const next = { ...answers };
+        normalItems.forEach((item) => {
+            if (!item.optional || next[item.key]?.value) next[item.key] = { value: item.normal, side: null, note: null };
+        });
+        onAllNormal(next);
+    }
+
+    // Ceklis "semua normal" di tingkat bagian hanya bila isinya 2 item atau lebih.
+    const allNormalCheckbox = normalItems.length >= 2 && (
+        <label className="flex cursor-pointer items-center gap-2 text-xs font-semibold text-primary">
+            <input type="checkbox" checked={isAllNormal} onChange={(event) => event.target.checked && markAllNormal()} className="h-4 w-4 accent-primary" />
+            Semua normal
+        </label>
+    );
+
+    return (
+        <SectionShell title={section.title} optional={section.optional} note={section.note} action={allNormalCheckbox}>
+            <div className="grid gap-x-8 gap-y-1 lg:grid-cols-2">
+                {section.items.map((item) => (
+                    <ExamItem key={item.key} item={item} answer={answers[item.key]} error={errors[`${errorPrefix}.${item.key}.value`]} onChange={(answer) => onAnswer(item.key, answer)} sectionOptional={section.optional} />
+                ))}
+            </div>
+            {children && <div className="mt-4 border-t border-dashed border-line pt-4">{children}</div>}
+        </SectionShell>
+    );
+}
+
+function ExamItem({ item, answer, error, onChange, sectionOptional }: { item: FormItem; answer: Answer | undefined; error?: string; onChange: (answer: Partial<Answer>) => void; sectionOptional: boolean }) {
+    const value = answer?.value ?? null;
+    const isAbnormal = value !== null && item.normal !== null && value !== item.normal;
+
+    return (
+        <div id={`field-${item.key}`} className={cn('border-b border-dashed border-line py-2', isAbnormal && 'bg-amber-50/50')}>
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                <span className="w-40 shrink-0 text-sm text-slate-700">
+                    {item.label}
+                    {item.optional && !sectionOptional && <RequirementTag optional />}
+                </span>
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1" role="radiogroup" aria-label={item.label}>
+                    {item.options.map((option) => (
+                        <label key={option} className="flex cursor-pointer items-center gap-1.5 text-sm text-slate-600">
+                            <input type="radio" name={item.key} checked={value === option} onChange={() => onChange({ value: option, ...(option === item.normal ? { side: null, note: null } : {}) })} className="h-3.5 w-3.5 accent-primary" />
+                            {option}
+                        </label>
+                    ))}
+                    {item.optional && value !== null && (
+                        <button type="button" onClick={() => onChange({ value: null, side: null, note: null })} className="text-xs text-slate-400 hover:text-red-500">
+                            kosongkan
+                        </button>
+                    )}
+                </div>
+            </div>
+
+            {isAbnormal && (
+                <div className="mt-2 flex flex-wrap items-center gap-3 pl-0 sm:pl-44">
+                    {item.sides && (
+                        <div className="flex flex-wrap gap-3" role="radiogroup" aria-label={`Sisi ${item.label}`}>
+                            {SIDES.map((side) => (
+                                <label key={side} className="flex cursor-pointer items-center gap-1.5 text-xs text-slate-600">
+                                    <input type="radio" name={`${item.key}-side`} checked={answer?.side === side} onChange={() => onChange({ side })} className="h-3.5 w-3.5 accent-primary" />
+                                    {side}
+                                </label>
+                            ))}
+                        </div>
+                    )}
+                    <input value={answer?.note ?? ''} onChange={(event) => onChange({ note: event.target.value })} placeholder="Keterangan (opsional)" className={inputClass(undefined, 'min-w-48 flex-1 py-1.5 text-xs')} />
+                </div>
+            )}
+
+            {error && <p className="mt-1 text-xs text-red-600">{error}</p>}
+        </div>
+    );
+}
+
+/** Odontogram sederhana: kode per gigi (C karies, M hilang, F tambalan, R sisa akar). */
+function Odontogram({ teeth, values, onChange }: { teeth: number[]; values: Record<string, string>; onChange: (values: Record<string, string>) => void }) {
+    const rows = [teeth.slice(0, 16), teeth.slice(16)];
+
+    return (
+        <div>
+            <p className="mb-2 text-sm font-semibold text-navy">
+                Odontogram
+                <RequirementTag optional />
             </p>
+            <div className="overflow-x-auto">
+                <div className="inline-block space-y-2">
+                    {rows.map((row, index) => (
+                        <div key={index} className="flex gap-1">
+                            {row.map((tooth, position) => (
+                                <label key={tooth} className={cn('flex w-9 flex-col items-center gap-1', position === 8 && 'ml-3')}>
+                                    <span className="text-[10px] font-semibold text-slate-400">{tooth}</span>
+                                    <input
+                                        value={values[tooth] ?? ''}
+                                        maxLength={3}
+                                        onChange={(event) => onChange({ ...values, [tooth]: event.target.value.toUpperCase() })}
+                                        className="h-8 w-9 rounded-md border border-line text-center text-xs font-bold text-navy uppercase outline-none focus:border-primary"
+                                    />
+                                </label>
+                            ))}
+                        </div>
+                    ))}
+                </div>
+            </div>
+            <p className="mt-2 text-xs text-slate-500">Kanan pasien di kiri layar. Kode: C karies · M hilang · F tambalan · R sisa akar. Kosongkan gigi yang normal.</p>
         </div>
     );
 }

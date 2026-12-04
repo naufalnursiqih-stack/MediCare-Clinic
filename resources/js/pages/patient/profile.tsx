@@ -1,7 +1,8 @@
-import { Head, Link, useForm } from '@inertiajs/react';
-import { BriefcaseBusiness, CalendarClock, LoaderCircle, Phone, UserRound } from 'lucide-react';
-import type { FormEvent } from 'react';
+import { Head, Link, router, useForm } from '@inertiajs/react';
+import { BriefcaseBusiness, CalendarClock, Camera, LoaderCircle, Phone, UserRound } from 'lucide-react';
+import { useState, type FormEvent } from 'react';
 
+import CameraCapture from '@/components/camera-capture';
 import CompanySelect, { OTHER_COMPANY_OPTION } from '@/components/form/company-select';
 import FormField from '@/components/form/form-field';
 import FormSection from '@/components/form/form-section';
@@ -21,11 +22,12 @@ type Visit = {
 type ProfileProps = {
     profile: Patient;
     visits: Visit[];
+    photo: string | null;
     companies?: { id: number; name: string }[];
 };
 
 /** Profil pasien (GET/PATCH /api/v1/patients/me) + riwayat kunjungan. */
-export default function Profile({ profile, visits, companies }: ProfileProps) {
+export default function Profile({ profile, visits, photo, companies }: ProfileProps) {
     const employment = profile.currentEmployment;
 
     const form = useForm({
@@ -85,6 +87,8 @@ export default function Profile({ profile, visits, companies }: ProfileProps) {
                         ))}
                     </dl>
                 </FormSection>
+
+                <PhotoSection photo={photo} />
 
                 <form onSubmit={handleSubmit} className="space-y-6">
                     <FormSection icon={Phone} title="Kontak & Alamat" description="Data yang dapat Anda perbarui sendiri">
@@ -180,5 +184,31 @@ export default function Profile({ profile, visits, companies }: ProfileProps) {
                 </FormSection>
             </div>
         </PatientLayout>
+    );
+}
+
+/** Foto wajah dari kamera HP/laptop, dipakai petugas untuk mencocokkan identitas saat datang. */
+function PhotoSection({ photo }: { photo: string | null }) {
+    const [saving, setSaving] = useState(false);
+    const [error, setError] = useState<string>();
+
+    function save(dataUrl: string) {
+        router.post(
+            '/profil/foto',
+            { photo: dataUrl },
+            {
+                preserveScroll: true,
+                onStart: () => setSaving(true),
+                onError: (errors) => setError(errors.photo ?? 'Foto gagal disimpan.'),
+                onSuccess: () => setError(undefined),
+                onFinish: () => setSaving(false),
+            },
+        );
+    }
+
+    return (
+        <FormSection icon={Camera} title="Foto Wajah" description="Ambil foto langsung dari kamera. Foto membantu petugas mencocokkan identitas Anda.">
+            <CameraCapture photo={photo} onSave={save} saving={saving} error={error} />
+        </FormSection>
     );
 }

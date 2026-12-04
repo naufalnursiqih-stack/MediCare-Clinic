@@ -24,7 +24,7 @@ class ConsentController extends Controller
     {
         $visit = $this->findVisit($request->query('visitId'), $this->patient);
 
-        if ($visit->hasConsented()) {
+        if (! $visit->needsConsent()) {
             return to_route('queue', ['visitId' => $visit->id]);
         }
 
@@ -54,6 +54,11 @@ class ConsentController extends Controller
     public function store(Request $request): RedirectResponse
     {
         $visit = $this->findVisit($request->input('visitId'), $this->patient);
+
+        // Kunjungan yang sudah diproses klinik (mis. didaftarkan langsung di Front Office) tidak diubah lagi.
+        if (! $visit->needsConsent()) {
+            return to_route('queue', ['visitId' => $visit->id]);
+        }
 
         $decisionRules = collect(VisitConsent::DOCUMENTS)
             ->mapWithKeys(fn (string $document) => ["decisions.{$document}" => ['required', Rule::in(VisitConsent::DECISIONS)]])

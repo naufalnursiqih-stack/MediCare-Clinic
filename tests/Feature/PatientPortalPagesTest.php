@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Enums\VisitPurpose;
 use App\Enums\VisitStatus;
+use App\Models\PatientPhoto;
 use App\Models\PatientVisit;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
@@ -154,11 +155,13 @@ class PatientPortalPagesTest extends TestCase
         $this->get('/antrian?visitId=x')->assertRedirect('/login');
     }
 
-    public function test_choosing_a_visit_purpose_creates_a_visit_for_the_patient(): void
+    public function test_starting_a_visit_creates_an_mcu_visit_without_choosing_a_purpose(): void
     {
         $this->fakePatientProfile();
 
-        $response = $this->withPatientSession()->post('/tujuan', ['purpose' => 'MCU']);
+        $this->withPatientSession()->get('/tujuan')->assertOk()->assertInertia(fn (Assert $page) => $page->component('visit/start'));
+
+        $response = $this->withPatientSession()->post('/tujuan');
 
         $visit = PatientVisit::sole();
         $response->assertRedirect('/consent?visitId='.$visit->id);
@@ -166,11 +169,30 @@ class PatientPortalPagesTest extends TestCase
         $this->assertSame(VisitPurpose::Mcu, $visit->purpose);
     }
 
-    public function test_visit_purpose_must_be_valid(): void
+    public function test_open_visit_today_is_continued_instead_of_duplicated(): void
+    {
+        $this->fakePatientProfile();
+        $waitingConsent = PatientVisit::factory()->forPatient(7)->create();
+
+        $this->withPatientSession()->get('/tujuan')->assertRedirect('/consent?visitId='.$waitingConsent->id);
+        $this->withPatientSession()->post('/tujuan')->assertRedirect('/consent?visitId='.$waitingConsent->id);
+        $this->assertSame(1, PatientVisit::count());
+
+        $waitingConsent->update(['status' => VisitStatus::WaitingRegistration]);
+        $this->withPatientSession()->get('/tujuan')->assertRedirect('/antrian?visitId='.$waitingConsent->id);
+    }
+
+    public function test_patient_saves_camera_photo(): void
     {
         $this->fakePatientProfile();
 
-        $this->withPatientSession()->post('/tujuan', ['purpose' => 'UNKNOWN'])->assertSessionHasErrors('purpose');
+        $this->withPatientSession()->post('/profil/foto', ['photo' => 'not-an-image'])->assertSessionHasErrors('photo');
+
+        $this->withPatientSession()
+            ->post('/profil/foto', ['photo' => 'data:image/jpeg;base64,/9j/4AAQSkZJRg=='])
+            ->assertRedirect('/profil');
+
+        $this->assertSame('data:image/jpeg;base64,/9j/4AAQSkZJRg==', PatientPhoto::urlFor(7));
     }
 
     public function test_consent_page_shows_patient_profile_for_the_letter(): void
@@ -195,6 +217,33 @@ class PatientPortalPagesTest extends TestCase
         $this->withPatientSession()->get('/consent?visitId='.$visit->id)->assertForbidden();
     }
 
+    public function test_walk_in_visit_from_front_office_skips_portal_consent(): void
+    {
+        $this->fakePatientProfile();
+        $visit = PatientVisit::factory()->forPatient(7)->create([
+            'source' => PatientVisit::SOURCE_FRONT_OFFICE,
+            'status' => VisitStatus::InProgress,
+            'queue_number' => 'M-004',
+        ]);
+
+        $this->withPatientSession()->get('/tujuan')->assertRedirect('/antrian?visitId='.$visit->id);
+        $this->withPatientSession()->get('/consent?visitId='.$visit->id)->assertRedirect('/antrian?visitId='.$visit->id);
+        $this->withPatientSession()
+            ->get('/antrian?visitId='.$visit->id)
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page->component('queue')->where('queueNumber', 'M-004')->where('status', 'IN_PROGRESS'));
+
+        $this->withPatientSession()
+            ->post('/consent', [
+                'visitId' => $visit->id,
+                'decisions' => ['mcu' => 'AGREE', 'hiv' => 'AGREE', 'narkoba' => 'AGREE'],
+                'signature' => self::SIGNATURE,
+            ])
+            ->assertRedirect('/antrian?visitId='.$visit->id);
+
+        $this->assertSame(VisitStatus::InProgress, $visit->refresh()->status);
+    }
+
     public function test_saving_consents_assigns_a_queue_number_per_service(): void
     {
         $this->fakePatientProfile();
@@ -216,6 +265,32 @@ class PatientPortalPagesTest extends TestCase
         $this->withPatientSession()
             ->get('/antrian?visitId='.$visit->id)
             ->assertInertia(fn (Assert $page) => $page->component('queue')->where('queueNumber', 'M-001'));
+    }
+
+    public function test_queue_page_shows_anthropometry_once_front_office_measures_it(): void
+    {
+        $this->fakePatientProfile();
+        $visit = PatientVisit::factory()->forPatient(7)->create([
+            'status' => VisitStatus::WaitingRegistration,
+            'consented_at' => now(),
+            'queue_number' => 'M-001',
+        ]);
+
+        $this->withPatientSession()
+            ->get('/antrian?visitId='.$visit->id)
+            ->assertInertia(fn (Assert $page) => $page->where('measurements', null)->where('measuredAt', null));
+
+        $visit->examination()->create(['height_cm' => 168, 'weight_kg' => 65, 'systolic' => 118, 'diastolic' => 76, 'measured_at' => now()]);
+
+        $this->withPatientSession()
+            ->get('/antrian?visitId='.$visit->id)
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('measurements.systolic', 118)
+                ->where('measurements.diastolic', 76)
+                ->whereNot('measuredAt', null)
+                ->reloadOnly(['measurements', 'status'], fn (Assert $reload) => $reload
+                    ->where('measurements.systolic', 118)
+                    ->missing('visitId')));
     }
 
     public function test_all_consent_decisions_are_required(): void

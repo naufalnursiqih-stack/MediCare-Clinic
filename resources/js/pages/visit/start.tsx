@@ -3,16 +3,17 @@ import { AlertCircle, ChevronRight, ClipboardPlus, Clock, Info, UserRoundPlus, t
 import { useState } from 'react';
 
 import PatientLayout from '@/layouts/patient-layout';
-
-type VisitPurpose = 'MCU' | 'GENERAL';
+import { cn } from '@/lib/utils';
 
 type PurposeOption = {
-    value: VisitPurpose;
+    value: 'MCU' | 'GENERAL';
     title: string;
     description: string;
     actionLabel: string;
     hint: string;
     icon: LucideIcon;
+    /** Layanan yang belum dibuka di klinik tetap ditampilkan, tetapi tidak bisa dipilih. */
+    isAvailable: boolean;
 };
 
 const purposeOptions: PurposeOption[] = [
@@ -23,36 +24,39 @@ const purposeOptions: PurposeOption[] = [
         actionLabel: 'Pilih layanan MCU',
         hint: 'Pemeriksaan kesehatan',
         icon: ClipboardPlus,
+        isAvailable: true,
     },
     {
         value: 'GENERAL',
         title: 'Pelayanan Umum',
         description: 'Konsultasi dengan dokter dan pemeriksaan kesehatan umum.',
-        actionLabel: 'Pilih pelayanan umum',
+        actionLabel: 'Segera hadir',
         hint: 'Konsultasi dokter',
         icon: UserRoundPlus,
+        isAvailable: false,
     },
 ];
 
-export default function VisitPurposePage() {
-    const [processing, setProcessing] = useState<VisitPurpose | null>(null);
+/**
+ * Pilih tujuan kunjungan. Saat ini klinik baru melayani MCU lewat portal;
+ * server membuat kunjungan MCU lalu mengarahkan ke halaman persetujuan.
+ */
+export default function VisitStartPage() {
+    const [isProcessing, setIsProcessing] = useState(false);
     const [errorMessage, setErrorMessage] = useState('');
 
-    /** Simpan tujuan kunjungan; server akan mengarahkan ke halaman persetujuan. */
-    function selectPurpose(purpose: VisitPurpose) {
+    function startVisit() {
         router.post(
             '/tujuan',
-            { purpose },
+            {},
             {
                 onStart: () => {
-                    setProcessing(purpose);
+                    setIsProcessing(true);
                     setErrorMessage('');
                 },
-                onError: (errors) => setErrorMessage(errors.purpose ?? 'Gagal menyimpan tujuan kunjungan.'),
-                onNetworkError: () => {
-                    setErrorMessage('Tidak dapat menghubungi server. Silakan coba kembali.');
-                },
-                onFinish: () => setProcessing(null),
+                onError: () => setErrorMessage('Kunjungan gagal dibuat. Silakan coba kembali.'),
+                onNetworkError: () => setErrorMessage('Tidak dapat menghubungi server. Silakan coba kembali.'),
+                onFinish: () => setIsProcessing(false),
             },
         );
     }
@@ -68,9 +72,7 @@ export default function VisitPurposePage() {
                     </div>
                     <p className="mb-1 text-[11px] font-semibold tracking-[0.2em] text-sky uppercase">Patient Portal</p>
                     <h1 className="text-2xl font-bold tracking-tight text-ink sm:text-3xl">Tujuan Kunjungan</h1>
-                    <p className="mt-2 text-sm text-slate-500">
-                        Silakan pilih layanan kesehatan yang ingin Anda gunakan.
-                    </p>
+                    <p className="mt-2 text-sm text-slate-500">Silakan pilih layanan kesehatan yang ingin Anda gunakan.</p>
                 </div>
 
                 <div className="space-y-3">
@@ -78,18 +80,15 @@ export default function VisitPurposePage() {
                         <PurposeCard
                             key={option.value}
                             option={option}
-                            isProcessing={processing === option.value}
-                            disabled={processing !== null}
-                            onSelect={() => selectPurpose(option.value)}
+                            isProcessing={isProcessing && option.isAvailable}
+                            disabled={isProcessing || !option.isAvailable}
+                            onSelect={startVisit}
                         />
                     ))}
                 </div>
 
                 {errorMessage && (
-                    <div
-                        role="alert"
-                        className="mt-4 flex items-start gap-3 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700"
-                    >
+                    <div role="alert" className="mt-4 flex items-start gap-3 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700">
                         <AlertCircle size={20} className="mt-0.5 shrink-0" />
                         <p>{errorMessage}</p>
                     </div>
@@ -98,8 +97,8 @@ export default function VisitPurposePage() {
                 <div className="mt-4 flex items-start gap-3 rounded-xl bg-blue-50/80 p-3">
                     <Info size={20} strokeWidth={1.7} className="mt-0.5 shrink-0 text-sky" />
                     <p className="text-xs leading-5 text-slate-600">
-                        Pastikan Anda memilih layanan yang sesuai dengan kebutuhan kunjungan. Setelah memilih, Anda
-                        akan diarahkan untuk mengisi persetujuan pemeriksaan.
+                        Pastikan Anda memilih layanan yang sesuai dengan kebutuhan kunjungan. Setelah memilih, Anda akan diarahkan untuk mengisi
+                        persetujuan pemeriksaan. Hasil antropometri dari Front Office dapat Anda lihat langsung di halaman antrean.
                     </p>
                 </div>
             </div>
@@ -123,10 +122,19 @@ function PurposeCard({ option, isProcessing, disabled, onSelect }: PurposeCardPr
             type="button"
             disabled={disabled}
             onClick={onSelect}
-            className="group w-full rounded-2xl border border-slate-200 bg-white p-4 text-left shadow-sm transition duration-200 hover:border-blue-300 hover:shadow-md disabled:cursor-not-allowed disabled:opacity-60 sm:p-5"
+            aria-describedby={option.isAvailable ? undefined : `${option.value}-unavailable`}
+            className={cn(
+                'group w-full rounded-2xl border border-slate-200 bg-white p-4 text-left shadow-sm transition duration-200 sm:p-5',
+                option.isAvailable ? 'hover:border-blue-300 hover:shadow-md disabled:cursor-not-allowed disabled:opacity-60' : 'cursor-not-allowed opacity-60',
+            )}
         >
             <div className="flex items-center gap-4">
-                <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-royal transition group-hover:bg-ink group-hover:text-white">
+                <div
+                    className={cn(
+                        'flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-royal transition',
+                        option.isAvailable && 'group-hover:bg-ink group-hover:text-white',
+                    )}
+                >
                     {isProcessing ? (
                         <span className="h-5 w-5 animate-spin rounded-full border-2 border-current border-t-transparent" />
                     ) : (
@@ -135,7 +143,14 @@ function PurposeCard({ option, isProcessing, disabled, onSelect }: PurposeCardPr
                 </div>
 
                 <div className="min-w-0 flex-1">
-                    <h2 className="text-base font-bold text-ink sm:text-lg">{option.title}</h2>
+                    <div className="flex flex-wrap items-center gap-2">
+                        <h2 className="text-base font-bold text-ink sm:text-lg">{option.title}</h2>
+                        {!option.isAvailable && (
+                            <span id={`${option.value}-unavailable`} className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-500">
+                                Segera hadir
+                            </span>
+                        )}
+                    </div>
                     <p className="mt-1 text-sm leading-5 text-slate-500">{option.description}</p>
                 </div>
 
@@ -145,7 +160,7 @@ function PurposeCard({ option, isProcessing, disabled, onSelect }: PurposeCardPr
             </div>
 
             <div className="mt-4 flex items-center justify-between border-t border-slate-100 pt-3">
-                <span className="text-xs font-semibold text-sky">
+                <span className={cn('text-xs font-semibold', option.isAvailable ? 'text-sky' : 'text-slate-400')}>
                     {isProcessing ? 'Memproses kunjungan...' : option.actionLabel}
                 </span>
                 <span className="text-xs text-slate-400">{option.hint}</span>

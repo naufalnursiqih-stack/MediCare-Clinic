@@ -8,7 +8,8 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Support\Carbon;
 
 /**
- * Pemeriksaan Poli MCU: triage & antropometri, anamnesa okupasi, pemeriksaan fisik.
+ * Pemeriksaan MCU: antropometri (diukur Front Office saat registrasi),
+ * anamnesa & pemeriksaan fisik (Poli MCU, susunan formulir di ExaminationForm).
  *
  * @property int $id
  * @property string $patient_visit_id
@@ -20,6 +21,8 @@ use Illuminate\Support\Carbon;
  * @property int|null $pulse
  * @property int|null $respiration
  * @property string|null $temperature
+ * @property string|null $measured_by
+ * @property Carbon|null $measured_at
  * @property array<int, string>|null $exposures
  * @property string|null $ppe_usage
  * @property string|null $work_accident
@@ -27,7 +30,12 @@ use Illuminate\Support\Carbon;
  * @property string|null $alcohol
  * @property array<int, string>|null $medical_history
  * @property string|null $complaint
- * @property array<string, string>|null $physical_findings
+ * @property array<string, array{value: string|null, side: string|null, note: string|null}>|null $anamnesis
+ * @property array<string, string>|null $physical_findings ringkasan temuan, {"Mata · Katarak": "Ada (Kanan)"}
+ * @property array<string, array{value: string|null, side: string|null, note: string|null}>|null $physical_exam
+ * @property array<string, string>|null $odontogram {"18": "C"}
+ * @property string|null $other_notes
+ * @property Carbon|null $control_date
  * @property string|null $examined_by
  * @property Carbon|null $examined_at
  */
@@ -35,18 +43,32 @@ class McuExamination extends Model
 {
     protected $fillable = [
         'height_cm', 'weight_kg', 'waist_cm', 'systolic', 'diastolic', 'pulse', 'respiration', 'temperature',
-        'exposures', 'ppe_usage', 'work_accident', 'smoking', 'alcohol', 'medical_history', 'complaint',
-        'physical_findings', 'examined_by', 'examined_at',
+        'measured_by', 'measured_at',
+        'exposures', 'ppe_usage', 'work_accident', 'smoking', 'alcohol', 'medical_history', 'complaint', 'anamnesis',
+        'physical_findings', 'physical_exam', 'odontogram', 'other_notes', 'control_date', 'examined_by', 'examined_at',
     ];
 
     protected function casts(): array
     {
         return [
+            'measured_at' => 'datetime',
             'exposures' => 'array',
             'medical_history' => 'array',
+            'anamnesis' => 'array',
             'physical_findings' => 'array',
+            'physical_exam' => 'array',
+            'odontogram' => 'array',
+            'control_date' => 'date',
             'examined_at' => 'datetime',
         ];
+    }
+
+    /**
+     * Antropometri (TB, BB, TD) sudah diukur Front Office.
+     */
+    public function hasMeasurements(): bool
+    {
+        return $this->height_cm !== null && $this->weight_kg !== null && $this->systolic !== null;
     }
 
     /**

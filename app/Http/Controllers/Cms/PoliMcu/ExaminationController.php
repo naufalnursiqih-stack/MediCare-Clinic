@@ -8,8 +8,10 @@ use App\Enums\VisitStatus;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\VisitResource;
 use App\Models\FitToWorkResult;
-use App\Models\McuExamination;
+use App\Models\PatientPhoto;
 use App\Models\PatientVisit;
+use App\Services\Mcu\Anthropometry;
+use App\Services\Mcu\ExaminationForm;
 use App\Services\Mcu\ExposureSuggester;
 use App\Services\Mcu\McuQueue;
 use App\Support\ApiSession;
@@ -21,21 +23,24 @@ use Inertia\Inertia;
 use Inertia\Response;
 
 /**
- * Pemeriksaan di Poli MCU dalam 3 langkah (file role):
- * Triage & Antropometri → Anamnesa Okupasi → Pemeriksaan Fisik.
+ * Pemeriksaan Poli MCU mengikuti formulir lama klinik:
+ * Anamnesa (keluhan, riwayat penyakit, kebiasaan, okupasi) → Pemeriksaan Fisik per bagian.
+ * Antropometri sudah diukur Front Office saat registrasi dan hanya ditampilkan di sini.
  */
 class ExaminationController extends Controller
 {
-    public const SYSTEMS = [
-        'Kepala & leher', 'Mata (inspeksi)', 'Telinga, hidung, tenggorok', 'Gigi & mulut', 'Jantung', 'Paru',
-        'Abdomen', 'Ekstremitas', 'Tulang belakang & muskuloskeletal', 'Kulit', 'Neurologis',
+    /**
+     * Nomor gigi (FDI) untuk odontogram: kanan atas, kiri atas, kanan bawah, kiri bawah.
+     */
+    public const TEETH = [
+        18, 17, 16, 15, 14, 13, 12, 11, 21, 22, 23, 24, 25, 26, 27, 28,
+        48, 47, 46, 45, 44, 43, 42, 41, 31, 32, 33, 34, 35, 36, 37, 38,
     ];
-
-    public const MEDICAL_HISTORY = ['Hipertensi', 'Diabetes', 'Asma', 'Penyakit jantung', 'Hepatitis', 'Low back pain', 'Operasi', 'Epilepsi'];
 
     public function __construct(
         private readonly McuQueue $queue,
         private readonly ExposureSuggester $exposures,
+        private readonly ExaminationForm $form,
     ) {}
 
     public function show(?PatientVisit $visit = null): Response|RedirectResponse
@@ -51,62 +56,70 @@ class ExaminationController extends Controller
         $visit->load(['stations', 'examination']);
         $this->startPhysicalStation($visit);
 
-        $previous = $this->previousExamination($visit);
+        $examination = $visit->examination;
 
         return Inertia::render('cms/poli-mcu/examination', [
             'visit' => VisitResource::make($visit),
-            'examination' => $this->formData($visit, $previous),
-            'heightFromPrevious' => $visit->examination === null && $previous?->height_cm !== null,
+            'photo' => PatientPhoto::urlFor($visit->patient_id),
+            'measurements' => Anthropometry::summaryOf($examination),
+            'measuredBy' => $examination?->measured_by,
+            'examination' => $this->formData($visit),
+            'sections' => $this->sectionsFor($visit->gender),
+            'teeth' => self::TEETH,
             'lastResult' => $this->lastFitResult($visit),
             'nextVisits' => VisitResource::collection($waiting->reject(fn (PatientVisit $item) => $item->is($visit))->take(5)->values()),
-            'options' => [
-                'exposures' => ExposureSuggester::EXPOSURES,
-                'medicalHistory' => self::MEDICAL_HISTORY,
-                'systems' => self::SYSTEMS,
-            ],
+            'exposureOptions' => ExposureSuggester::EXPOSURES,
         ]);
     }
 
     /**
-     * Simpan ketiga langkah, tandai stasiun Fisik selesai, dan arahkan peserta ke stasiun berikutnya.
+     * Simpan anamnesa & pemeriksaan fisik, tandai stasiun Fisik selesai, dan arahkan peserta ke stasiun berikutnya.
      */
     public function update(Request $request, PatientVisit $visit, ApiSession $session): RedirectResponse
     {
+        abort_unless($visit->isMcu(), 404);
+        $gender = $visit->gender;
+
         $data = $request->validate([
-            'height_cm' => ['required', 'numeric', 'between:100,230'],
-            'weight_kg' => ['required', 'numeric', 'between:25,250'],
-            'waist_cm' => ['nullable', 'numeric', 'between:40,200'],
-            'systolic' => ['required', 'integer', 'between:60,260'],
-            'diastolic' => ['required', 'integer', 'between:30,160'],
-            'pulse' => ['nullable', 'integer', 'between:30,220'],
-            'respiration' => ['nullable', 'integer', 'between:5,60'],
-            'temperature' => ['nullable', 'numeric', 'between:33,43'],
             'exposures' => ['array'],
             'exposures.*' => ['string', Rule::in(ExposureSuggester::EXPOSURES)],
             'ppe_usage' => ['required', Rule::in(['Selalu', 'Kadang', 'Tidak'])],
             'work_accident' => ['required', Rule::in(['Tidak', 'Ya'])],
-            'smoking' => ['required', Rule::in(['Tidak', 'Ya', 'Berhenti'])],
-            'alcohol' => ['required', Rule::in(['Tidak', 'Ya'])],
-            'medical_history' => ['array'],
-            'medical_history.*' => ['string', Rule::in(self::MEDICAL_HISTORY)],
             'complaint' => ['nullable', 'string', 'max:1000'],
-            'physical_findings' => ['array'],
-            'physical_findings.*' => ['nullable', 'string', 'max:255'],
+            ...$this->form->rules('anamnesis', ExaminationForm::ANAMNESIS, $gender),
+            ...$this->form->rules('physical_exam', ExaminationForm::PHYSICAL, $gender),
+            'odontogram' => ['array'],
+            'odontogram.*' => ['nullable', 'string', 'max:3'],
+            'other_notes' => ['nullable', 'string', 'max:1000'],
+            'control_date' => ['nullable', 'date', 'after_or_equal:today'],
         ], [
-            'height_cm.required' => 'Tinggi badan wajib diisi.',
-            'weight_kg.required' => 'Berat badan wajib diisi.',
-            'systolic.required' => 'Tekanan darah sistolik wajib diisi.',
-            'diastolic.required' => 'Tekanan darah diastolik wajib diisi.',
+            ...$this->form->messages('anamnesis', ExaminationForm::ANAMNESIS, $gender),
+            ...$this->form->messages('physical_exam', ExaminationForm::PHYSICAL, $gender),
+            'control_date.after_or_equal' => 'Tanggal kontrol tidak boleh sebelum hari ini.',
         ]);
 
-        $data['physical_findings'] = collect($data['physical_findings'] ?? [])
-            ->only(self::SYSTEMS)
-            ->map(fn (?string $note) => $note ?: 'Abnormal')
-            ->all();
+        $anamnesis = $this->form->normalize($data['anamnesis'] ?? [], ExaminationForm::ANAMNESIS, $gender);
+        $physical = $this->form->normalize($data['physical_exam'] ?? [], ExaminationForm::PHYSICAL, $gender);
 
-        $nextStation = DB::transaction(function () use ($visit, $data, $session) {
+        $nextStation = DB::transaction(function () use ($visit, $data, $anamnesis, $physical, $gender, $session) {
             $examination = $visit->examination()->updateOrCreate([], [
-                ...$data,
+                'exposures' => $data['exposures'] ?? [],
+                'ppe_usage' => $data['ppe_usage'],
+                'work_accident' => $data['work_accident'],
+                'complaint' => $data['complaint'] ?? null,
+                'anamnesis' => $anamnesis,
+                'smoking' => $anamnesis['kebiasaan.merokok']['value'] ?? null,
+                'alcohol' => $anamnesis['kebiasaan.minuman_keras']['value'] ?? null,
+                'medical_history' => $this->form->medicalHistory($anamnesis, $gender),
+                'physical_exam' => $physical,
+                'physical_findings' => $this->form->findings($physical, $gender),
+                'odontogram' => collect($data['odontogram'] ?? [])
+                    ->only(array_map('strval', self::TEETH))
+                    ->map(fn (?string $code) => strtoupper(trim((string) $code)))
+                    ->filter()
+                    ->all(),
+                'other_notes' => $data['other_notes'] ?? null,
+                'control_date' => $data['control_date'] ?? null,
                 'examined_by' => $session->name('cms'),
                 'examined_at' => now(),
             ]);
@@ -146,47 +159,44 @@ class ExaminationController extends Controller
     }
 
     /**
-     * Isi form: data tersimpan, atau nilai awal otomatis (tinggi dari MCU lalu, paparan dari jabatan & area).
+     * Bagian formulir untuk tampilan, dengan kunci item yang aman untuk input form.
      *
-     * @return array<string, mixed>
+     * @return array<int, array<string, mixed>>
      */
-    private function formData(PatientVisit $visit, ?McuExamination $previous): array
+    private function sectionsFor(?string $gender): array
     {
-        $saved = $visit->examination;
-
-        return [
-            'height_cm' => $saved?->height_cm ?? $previous?->height_cm,
-            'weight_kg' => $saved?->weight_kg,
-            'waist_cm' => $saved?->waist_cm,
-            'systolic' => $saved?->systolic,
-            'diastolic' => $saved?->diastolic,
-            'pulse' => $saved?->pulse,
-            'respiration' => $saved?->respiration,
-            'temperature' => $saved?->temperature,
-            'exposures' => $saved?->exposures ?? $this->exposures->suggest($visit->job_position, $visit->work_area),
-            'ppe_usage' => $saved?->ppe_usage ?? 'Selalu',
-            'work_accident' => $saved?->work_accident ?? 'Tidak',
-            'smoking' => $saved?->smoking ?? 'Tidak',
-            'alcohol' => $saved?->alcohol ?? 'Tidak',
-            'medical_history' => $saved?->medical_history ?? [],
-            'complaint' => $saved?->complaint ?? '',
-            'physical_findings' => (object) ($saved?->physical_findings ?? []),
-        ];
+        return array_map(fn (array $section) => [
+            ...$section,
+            'items' => array_map(fn (array $item) => [...$item, 'key' => $this->form->inputKey($item['key'])], $section['items']),
+        ], $this->form->sections($gender));
     }
 
     /**
-     * Pemeriksaan MCU sebelumnya milik peserta yang sama (dicocokkan lewat NIK).
+     * Isi form: data tersimpan, atau nilai awal (item wajib normal, paparan dari jabatan & area kerja).
+     *
+     * @return array<string, mixed>
      */
-    private function previousExamination(PatientVisit $visit): ?McuExamination
+    private function formData(PatientVisit $visit): array
     {
-        if (! $visit->nik) {
-            return null;
-        }
+        $saved = $visit->examination;
+        $gender = $visit->gender;
 
-        return McuExamination::query()
-            ->whereHas('visit', fn ($query) => $query->where('nik', $visit->nik)->whereKeyNot($visit->id))
-            ->latest('examined_at')
-            ->first();
+        $answers = fn (string $group, ?array $stored) => collect([
+            ...$this->form->defaults($group, $gender),
+            ...($stored ?? []),
+        ])->mapWithKeys(fn (array $answer, string $key) => [$this->form->inputKey($key) => $answer])->all();
+
+        return [
+            'exposures' => $saved?->exposures ?? $this->exposures->suggest($visit->job_position, $visit->work_area),
+            'ppe_usage' => $saved?->ppe_usage ?? 'Selalu',
+            'work_accident' => $saved?->work_accident ?? 'Tidak',
+            'complaint' => $saved?->complaint ?? '',
+            'anamnesis' => (object) $answers(ExaminationForm::ANAMNESIS, $saved?->anamnesis),
+            'physical_exam' => (object) $answers(ExaminationForm::PHYSICAL, $saved?->physical_exam),
+            'odontogram' => (object) ($saved?->odontogram ?? []),
+            'other_notes' => $saved?->other_notes ?? '',
+            'control_date' => $saved?->control_date?->toDateString() ?? '',
+        ];
     }
 
     /**

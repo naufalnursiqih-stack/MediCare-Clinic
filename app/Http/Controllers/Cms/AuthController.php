@@ -8,6 +8,7 @@ use App\Services\Meidac\LoginResult;
 use App\Services\Meidac\MeidacApi;
 use App\Services\Meidac\MeidacApiException;
 use App\Support\ApiSession;
+use App\Support\SafeRedirect;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
@@ -47,7 +48,7 @@ class AuthController extends Controller
 
         $role = StaffRole::fromBackendRole($login->user['role'] ?? null) ?? StaffRole::SuperUser;
 
-        return redirect()->intended(route($role->homeRoute()));
+        return SafeRedirect::intended(SafeRedirect::CMS, route($role->homeRoute()), $role);
     }
 
     /**

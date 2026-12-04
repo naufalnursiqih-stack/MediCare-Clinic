@@ -56,6 +56,10 @@ export type Visit = {
     packageId: number | null;
     packageName: string | null;
     packagePrice: number | null;
+    includesTreadmill: boolean;
+    treadmillPrice: number | null;
+    totalPrice: number | null;
+    hasMeasurements?: boolean;
     destinationPoli: string | null;
     complaint: string | null;
     progress?: number;
@@ -87,4 +91,16 @@ export type PackageOption = {
 export type Option = {
     value: string;
     label: string;
+};
+
+/** Antropometri & tanda vital yang diukur Front Office saat registrasi. */
+export type Measurements = {
+    height_cm: string | number;
+    weight_kg: string | number;
+    waist_cm: string | number;
+    systolic: string | number;
+    diastolic: string | number;
+    pulse: string | number;
+    respiration: string | number;
+    temperature: string | number;
 };

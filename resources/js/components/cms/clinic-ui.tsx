@@ -161,6 +161,20 @@ export function PillToggleList({ options, selected, onChange }: { options: strin
     );
 }
 
+/** Penanda isian wajib / opsional di samping label. */
+export function RequirementTag({ optional }: { optional: boolean }) {
+    return (
+        <span
+            className={cn(
+                'ml-1.5 inline-flex rounded px-1.5 py-px align-middle text-[10px] font-semibold tracking-wide uppercase',
+                optional ? 'bg-slate-100 text-slate-500' : 'bg-red-50 text-red-600',
+            )}
+        >
+            {optional ? 'Opsional' : 'Wajib'}
+        </span>
+    );
+}
+
 export function EmptyState({ children }: { children: ReactNode }) {
     return <div className="rounded-xl border border-dashed border-line px-4 py-10 text-center text-sm text-slate-500">{children}</div>;
 }

@@ -2,6 +2,7 @@ import { Search } from 'lucide-react';
 import { useMemo, useState } from 'react';
 
 import { inputClass } from '@/components/form/input-styles';
+import { cn } from '@/lib/utils';
 import type { ExaminationTreeUnit } from '@/types/api';
 
 type ExaminationChecklistProps = {
@@ -71,21 +72,27 @@ export default function ExaminationChecklist({ tree, selectedIds, onChange, read
                             {unit.categories.map((category) => {
                                 const ids = category.items.map((item) => item.id);
                                 const isAllChecked = ids.every((id) => selected.has(id));
+                                // Ceklis "pilih semua" di sub-kategori hanya berguna bila isinya 2 item atau lebih.
+                                const hasGroupCheckbox = ids.length >= 2;
 
                                 return (
                                     <div key={category.id} className="px-4 py-3">
-                                        <label className="mb-2 flex items-center gap-2 text-sm font-semibold text-slate-700">
-                                            <input
-                                                type="checkbox"
-                                                checked={isAllChecked}
-                                                disabled={readOnly}
-                                                onChange={(event) => toggle(ids, event.target.checked)}
-                                                className="h-4 w-4 accent-primary"
-                                            />
-                                            {category.name}
-                                        </label>
+                                        {hasGroupCheckbox ? (
+                                            <label className="mb-2 flex items-center gap-2 text-sm font-semibold text-slate-700">
+                                                <input
+                                                    type="checkbox"
+                                                    checked={isAllChecked}
+                                                    disabled={readOnly}
+                                                    onChange={(event) => toggle(ids, event.target.checked)}
+                                                    className="h-4 w-4 accent-primary"
+                                                />
+                                                {category.name}
+                                            </label>
+                                        ) : (
+                                            <p className="mb-2 text-sm font-semibold text-slate-700">{category.name}</p>
+                                        )}
 
-                                        <div className="grid gap-x-4 gap-y-1.5 pl-6 sm:grid-cols-2 lg:grid-cols-3">
+                                        <div className={cn('grid gap-x-4 gap-y-1.5 sm:grid-cols-2 lg:grid-cols-3', hasGroupCheckbox && 'pl-6')}>
                                             {category.items.map((item) => (
                                                 <label key={item.id} className="flex items-center gap-2 text-sm text-slate-600">
                                                     <input

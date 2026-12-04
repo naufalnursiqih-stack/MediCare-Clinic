@@ -85,10 +85,16 @@ class MeidacApi
     public function raw(string $path): string
     {
         try {
-            return $this->request()->get($this->url($path))->throw()->body();
+            $response = $this->request()->get($this->url($path));
         } catch (ConnectionException) {
             throw MeidacApiException::unreachable();
         }
+
+        if ($response->failed()) {
+            throw $this->toException($response, $response->json() ?? []);
+        }
+
+        return $response->body();
     }
 
     /**

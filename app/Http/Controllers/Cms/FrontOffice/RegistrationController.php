@@ -3,14 +3,16 @@
 namespace App\Http\Controllers\Cms\FrontOffice;
 
 use App\Enums\McuType;
-use App\Enums\VisitPurpose;
 use App\Enums\VisitStatus;
 use App\Http\Controllers\Cms\CmsController;
 use App\Http\Resources\VisitResource;
+use App\Models\PatientPhoto;
 use App\Models\PatientVisit;
+use App\Services\Mcu\Anthropometry;
 use App\Services\Mcu\McuPackageCatalog;
 use App\Services\Mcu\VisitRegistrar;
 use App\Services\Meidac\MeidacApi;
+use App\Support\ApiSession;
 use App\Support\PatientSnapshot;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -19,17 +21,23 @@ use Inertia\Inertia;
 use Inertia\Response;
 
 /**
- * Pendaftaran pasien (sub-role "Registrasi Peserta MCU" & "Penentuan Paket MCU").
+ * Pendaftaran peserta MCU (sub-role "Registrasi Peserta MCU" & "Penentuan Paket MCU").
  *
- * Satu layar: cari pasien di master pasien backend → isi data kunjungan →
- * paket & stasiun disiapkan otomatis → cetak slip antrean.
+ * Satu layar: cari pasien di master pasien backend → data pasien terisi otomatis →
+ * antropometri & paket → stasiun disiapkan otomatis → cetak slip antrean.
  */
 class RegistrationController extends CmsController
 {
+    /**
+     * Data pasien yang boleh dikoreksi Front Office (PATCH /api/v1/cms/patients/{id}).
+     */
+    private const PATIENT_FIELDS = ['fullName', 'nik', 'phone', 'address', 'position'];
+
     public function __construct(
         MeidacApi $api,
         private readonly McuPackageCatalog $packages,
         private readonly VisitRegistrar $registrar,
+        private readonly Anthropometry $anthropometry,
     ) {
         parent::__construct($api);
     }
@@ -37,7 +45,9 @@ class RegistrationController extends CmsController
     public function index(Request $request): Response
     {
         $search = trim((string) $request->query('search', ''));
-        $portalVisit = $request->query('visit') ? PatientVisit::find($request->query('visit')) : null;
+        $portalVisit = $request->query('visit')
+            ? PatientVisit::query()->where('status', VisitStatus::WaitingRegistration)->find($request->query('visit'))
+            : null;
         $patientId = $portalVisit?->patient_id ?? $request->integer('patient') ?: null;
         $patient = $patientId ? $this->api->get("cms/patients/{$patientId}")->array() : null;
         $snapshot = $patient ? PatientSnapshot::fromApi($patient) : null;
@@ -56,21 +66,30 @@ class RegistrationController extends CmsController
             ),
             'portalVisit' => $portalVisit ? VisitResource::make($portalVisit) : null,
             'patient' => $patient,
+            'photo' => $patientId ? PatientPhoto::urlFor($patientId) : null,
             'packageOptions' => $snapshot ? $this->packages->optionsFor($snapshot['company_id'], $snapshot['gender']) : null,
+            'measurements' => $snapshot ? $this->anthropometry->formData($portalVisit, $snapshot['nik']) : null,
+            'treadmill' => [
+                'price' => (float) config('clinic.treadmill_price'),
+                'minAge' => (int) config('clinic.treadmill_min_age'),
+                'suggested' => VisitRegistrar::suggestsTreadmill($snapshot['birth_date'] ?? null),
+            ],
             'mcuTypes' => collect(McuType::cases())->map(fn (McuType $type) => ['value' => $type->value, 'label' => $type->label()]),
-            'controlPolis' => ['Poli THT', 'Poli Jantung', 'Poli Penyakit Dalam', 'Poli Gigi', 'Poli Mata', 'Poli Umum'],
         ]);
     }
 
     /**
-     * Daftarkan kunjungan baru untuk pasien yang dipilih dari master pasien.
+     * Daftarkan kunjungan MCU baru untuk pasien yang dipilih dari master pasien.
      */
-    public function store(Request $request): RedirectResponse
+    public function store(Request $request, ApiSession $session): RedirectResponse
     {
         $data = $this->validated($request);
-        $patient = $this->api->get('cms/patients/'.$request->integer('patient_id'))->array();
+        $patient = $this->syncPatient($data);
 
-        $visit = $this->registrar->register(PatientSnapshot::fromApi($patient), $data, PatientVisit::SOURCE_FRONT_OFFICE);
+        $visit = $this->registrar->register(PatientSnapshot::fromApi($patient), [
+            ...$data,
+            'measured_by' => $session->name('cms'),
+        ], PatientVisit::SOURCE_FRONT_OFFICE);
 
         Inertia::flash('success', "Pendaftaran berhasil · antrean {$visit->queue_number}");
 
@@ -80,15 +99,15 @@ class RegistrationController extends CmsController
     /**
      * Verifikasi pasien yang sudah mendaftar & mengisi persetujuan dari portal.
      */
-    public function verify(Request $request, PatientVisit $visit): RedirectResponse
+    public function verify(Request $request, PatientVisit $visit, ApiSession $session): RedirectResponse
     {
-        $data = $this->validated($request);
+        $data = [...$this->validated($request), 'patient_id' => $visit->patient_id ?? $request->integer('patient_id')];
+        $visit->fill(PatientSnapshot::fromApi($this->syncPatient($data)));
 
-        if ($visit->patient_id) {
-            $visit->fill(PatientSnapshot::fromApi($this->api->get("cms/patients/{$visit->patient_id}")->array()));
-        }
-
-        $this->registrar->verifyPortalVisit($visit, $data);
+        $this->registrar->verifyPortalVisit($visit, [
+            ...$data,
+            'measured_by' => $session->name('cms'),
+        ]);
 
         Inertia::flash('success', "Kunjungan portal terverifikasi · antrean {$visit->queue_number}");
 
@@ -96,22 +115,58 @@ class RegistrationController extends CmsController
     }
 
     /**
-     * @return array{patient_id: int, purpose: string, mcu_type: string|null, mcu_package_id: int|null, destination_poli: string|null, complaint: string|null, work_area: string}
+     * Ambil data pasien terbaru dari backend; bila Front Office mengoreksi isian, kirim perubahannya dulu.
+     *
+     * @param  array<string, mixed>  $data
+     * @return array<string, mixed>
+     */
+    private function syncPatient(array $data): array
+    {
+        $patientId = (int) $data['patient_id'];
+        $patient = $this->api->get("cms/patients/{$patientId}")->array();
+        $current = [...$patient, 'position' => $patient['currentEmployment']['position'] ?? null];
+
+        $changes = collect(self::PATIENT_FIELDS)
+            ->filter(fn (string $field) => array_key_exists($field, $data) && (string) $data[$field] !== (string) ($current[$field] ?? ''))
+            ->mapWithKeys(fn (string $field) => [$field => $data[$field]])
+            ->all();
+
+        if ($changes === []) {
+            return $patient;
+        }
+
+        $updated = $this->api->patch("cms/patients/{$patientId}", $changes)->array();
+
+        return isset($updated['id']) ? $updated : $this->api->get("cms/patients/{$patientId}")->array();
+    }
+
+    /**
+     * @return array<string, mixed>
      */
     private function validated(Request $request): array
     {
-        return $request->validate([
+        $data = $request->validate([
             'patient_id' => ['required', 'integer'],
-            'purpose' => ['required', Rule::enum(VisitPurpose::class)],
-            'mcu_type' => ['required_if:purpose,MCU', 'nullable', Rule::enum(McuType::class)],
-            'mcu_package_id' => ['required_if:purpose,MCU', 'nullable', 'integer'],
-            'destination_poli' => ['required_if:purpose,CONTROL', 'nullable', 'string', 'max:100'],
-            'complaint' => ['required_if:purpose,GENERAL', 'nullable', 'string', 'max:1000'],
+            'fullName' => ['required', 'string', 'min:3', 'max:255'],
+            'nik' => ['required', 'digits:16'],
+            'phone' => ['required', 'string', 'max:30'],
+            'address' => ['required', 'string', 'max:500'],
+            'position' => ['nullable', 'string', 'max:255'],
+            'mcu_type' => ['required', Rule::enum(McuType::class)],
+            'mcu_package_id' => ['required', 'integer'],
             'work_area' => ['required', Rule::in(['SURFACE', 'UNDERGROUND'])],
+            'include_treadmill' => ['required', 'boolean'],
+            ...Anthropometry::rules(),
         ], [
-            'mcu_package_id.required_if' => 'Pilih paket MCU.',
-            'complaint.required_if' => 'Isi keluhan utama.',
-            'destination_poli.required_if' => 'Pilih poli tujuan kontrol.',
+            'mcu_package_id.required' => 'Pilih paket MCU.',
+            'nik.digits' => 'NIK harus 16 digit angka.',
+            ...Anthropometry::messages(),
         ]);
+
+        return [
+            ...$data,
+            'include_treadmill' => (bool) $data['include_treadmill'],
+            'measurements' => array_intersect_key($data, array_flip(Anthropometry::FIELDS)),
+        ];
     }
 }

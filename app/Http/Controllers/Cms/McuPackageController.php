@@ -2,6 +2,8 @@
 
 namespace App\Http\Controllers\Cms;
 
+use App\Services\Mcu\PackageCodeGenerator;
+use App\Services\Meidac\MeidacApi;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -14,6 +16,11 @@ use Inertia\Response;
 class McuPackageController extends CmsController
 {
     private const STATUSES = ['DRAFT', 'ACTIVE', 'INACTIVE'];
+
+    public function __construct(MeidacApi $api, private readonly PackageCodeGenerator $codes)
+    {
+        parent::__construct($api);
+    }
 
     /**
      * GET /api/v1/mcu-packages
@@ -30,9 +37,13 @@ class McuPackageController extends CmsController
 
     public function create(): Response
     {
+        $existingCodes = $this->codes->existingCodes();
+
         return Inertia::render('cms/mcu-packages/form', [
             'package' => null,
             'tree' => $this->examinationTree(),
+            'suggestedCode' => $this->codes->next($existingCodes),
+            'usedCodes' => $existingCodes,
         ]);
     }
 
@@ -42,7 +53,7 @@ class McuPackageController extends CmsController
     public function store(Request $request): RedirectResponse
     {
         $data = $request->validate([
-            ...$this->packageRules(),
+            ...$this->packageRules($this->codes->existingCodes()),
             'effectiveFrom' => ['nullable', 'date'],
             'examinationIds' => ['array'],
             'examinationIds.*' => ['integer'],
@@ -71,9 +82,13 @@ class McuPackageController extends CmsController
 
     public function edit(int $package): Response
     {
+        $mcuPackage = $this->api->get("mcu-packages/{$package}")->array();
+
         return Inertia::render('cms/mcu-packages/form', [
-            'package' => $this->api->get("mcu-packages/{$package}")->array(),
+            'package' => $mcuPackage,
             'tree' => $this->examinationTree($package),
+            'suggestedCode' => null,
+            'usedCodes' => $this->codesExcept($mcuPackage['code'] ?? null),
         ]);
     }
 
@@ -82,7 +97,8 @@ class McuPackageController extends CmsController
      */
     public function update(Request $request, int $package): RedirectResponse
     {
-        $data = $request->validate($this->packageRules());
+        $current = $this->api->get("mcu-packages/{$package}")->array();
+        $data = $request->validate($this->packageRules($this->codesExcept($current['code'] ?? null)));
 
         $response = $this->api->patch("mcu-packages/{$package}", $this->castNumbers($data));
         Inertia::flash('success', $response->message ?: 'Paket MCU berhasil diperbarui.');
@@ -140,12 +156,27 @@ class McuPackageController extends CmsController
     }
 
     /**
+     * Kode yang sudah dipakai paket lain (kode paket yang sedang diubah tidak dihitung).
+     *
+     * @return array<int, string>
+     */
+    private function codesExcept(?string $ownCode): array
+    {
+        return array_values(array_diff($this->codes->existingCodes(), [strtoupper(trim((string) $ownCode))]));
+    }
+
+    /**
+     * @param  array<int, string>  $usedCodes
      * @return array<string, array<int, mixed>>
      */
-    private function packageRules(): array
+    private function packageRules(array $usedCodes): array
     {
         return [
-            'code' => ['required', 'string', 'max:50'],
+            'code' => ['required', 'string', 'max:50', function (string $attribute, mixed $value, \Closure $fail) use ($usedCodes) {
+                if (in_array(strtoupper(trim((string) $value)), $usedCodes, true)) {
+                    $fail('Kode paket sudah terpakai. Gunakan kode lain.');
+                }
+            }],
             'name' => ['required', 'string', 'max:255'],
             'description' => ['nullable', 'string'],
             'price' => ['required', 'numeric', 'min:0'],

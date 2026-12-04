@@ -8,15 +8,14 @@ use App\Enums\VisitStatus;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\VisitResource;
 use App\Models\PatientVisit;
-use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Inertia\Inertia;
 use Inertia\Response;
 
 /**
- * Antrean & routing (sub-role "Nomor Antrian & Routing"): posisi pasien di tiap stasiun,
- * cetak ulang slip, dan menyelesaikan kunjungan non-MCU.
+ * Antrean & routing (sub-role "Nomor Antrian & Routing"): posisi peserta di tiap stasiun,
+ * status antropometri, dan cetak ulang slip.
  */
 class QueueController extends Controller
 {
@@ -25,10 +24,9 @@ class QueueController extends Controller
         $date = Carbon::parse($request->query('date', today()->toDateString()));
 
         $visits = PatientVisit::query()
-            ->with(['stations', 'fitToWork'])
+            ->with(['stations', 'fitToWork', 'examination'])
             ->whereDate('visit_date', $date)
             ->whereIn('status', VisitStatus::queued())
-            ->orderBy('purpose')
             ->orderBy('queue_sequence')
             ->get();
 
@@ -63,18 +61,5 @@ class QueueController extends Controller
         return Inertia::render('cms/front-office/slip', [
             'visit' => VisitResource::make($visit),
         ]);
-    }
-
-    /**
-     * Tandai kunjungan berobat/kontrol selesai (pemeriksaan poli dilakukan di luar CMS tahap ini).
-     */
-    public function finish(PatientVisit $visit): RedirectResponse
-    {
-        abort_if($visit->isMcu(), 422, 'Kunjungan MCU selesai otomatis setelah resume Fit to Work.');
-
-        $visit->update(['status' => VisitStatus::Done, 'finished_at' => now()]);
-        Inertia::flash('success', "Kunjungan {$visit->queue_number} ditandai selesai.");
-
-        return back();
     }
 }

@@ -174,7 +174,80 @@ class CmsTest extends TestCase
             ])
             ->assertRedirect('/cms/mcu-packages/5');
 
-        Http::assertSent(fn (Request $request) => $request['price'] === 1850000.0 && $request['examinationIds'] === [1, 2]);
+        Http::assertSent(fn (Request $request) => $request->method() === 'POST' && $request['price'] === 1850000.0 && $request['examinationIds'] === [1, 2]);
+    }
+
+    public function test_new_package_code_is_generated_and_used_codes_are_rejected(): void
+    {
+        Http::fake([
+            self::API.'/mcu-packages?*' => Http::response($this->paginated([['id' => 1, 'code' => 'KMU-007'], ['id' => 2, 'code' => 'KMU-012'], ['id' => 3, 'code' => 'EXEC01']], 3)),
+            self::API.'/examinations/grouped*' => Http::response($this->envelope([])),
+            self::API.'/mcu-packages' => Http::response($this->envelope(['id' => 5]), 201),
+        ]);
+
+        $this->withCmsSession()
+            ->get('/cms/mcu-packages/create')
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('suggestedCode', 'KMU-013')
+                ->where('usedCodes', ['KMU-007', 'KMU-012', 'EXEC01']));
+
+        $this->withCmsSession()
+            ->post('/cms/mcu-packages', ['code' => 'kmu-012', 'name' => 'Paket Baru', 'price' => 100000, 'status' => 'DRAFT'])
+            ->assertSessionHasErrors(['code' => 'Kode paket sudah terpakai. Gunakan kode lain.']);
+
+        Http::assertNotSent(fn (Request $request) => $request->method() === 'POST');
+    }
+
+    public function test_creating_company_sends_store_company_request(): void
+    {
+        Http::fake([self::API.'/companies' => Http::response($this->envelope(['id' => 10], 'Perusahaan dibuat.'), 201)]);
+
+        $this->withCmsSession()
+            ->post('/cms/companies', [
+                'code' => 'COMP-010',
+                'name' => 'PT Sejahtera Medika Utama',
+                'address' => 'Jl. Gatot Subroto Kav. 21, Jakarta Selatan',
+                'phone' => '0215201234',
+                'contactEmail' => 'hrd@sejahtera.example.test',
+                'picName' => '',
+                'picPhone' => '',
+                'cooperationType' => 'MOU',
+                'contractNumber' => 'MOU/KSH/2026/010',
+                'cooperationStartDate' => '2026-11-01',
+                'cooperationEndDate' => '2027-10-31',
+                'cooperationNotes' => '',
+                'status' => 'ACTIVE',
+            ])
+            ->assertRedirect('/cms/companies/10');
+
+        Http::assertSent(fn (Request $request) => $request->method() === 'POST'
+            && $request['code'] === 'COMP-010'
+            && $request['contactEmail'] === 'hrd@sejahtera.example.test'
+            && $request['cooperationEndDate'] === '2027-10-31'
+            && $request['picName'] === null
+            && $request['status'] === 'ACTIVE');
+    }
+
+    public function test_duplicate_company_code_returns_to_form_with_message(): void
+    {
+        Http::fake([self::API.'/companies' => Http::response([
+            'success' => false,
+            'message' => 'Kode perusahaan sudah digunakan.',
+            'error' => ['code' => 'CONFLICT', 'details' => []],
+        ], 409)]);
+
+        $this->withCmsSession()
+            ->from('/cms/companies/create')
+            ->post('/cms/companies', [
+                'code' => 'COMP-001',
+                'name' => 'PT.A',
+                'address' => 'Jl. Sudirman',
+                'phone' => '0215550101',
+                'contactEmail' => 'hrd@pta.example.test',
+                'cooperationType' => 'MOU',
+                'status' => 'ACTIVE',
+            ])
+            ->assertRedirect('/cms/companies/create');
     }
 
     public function test_company_package_assignment_uses_put(): void
@@ -216,6 +289,16 @@ class CmsTest extends TestCase
             ->get('/cms/companies/999/edit')
             ->assertNotFound()
             ->assertInertia(fn (Assert $page) => $page->component('error')->where('area', 'cms'));
+    }
+
+    public function test_openapi_download_failure_shows_error_page_instead_of_server_error(): void
+    {
+        Http::fake([self::API.'/docs/openapi.yaml' => Http::response(['success' => false, 'message' => 'Dokumen tidak ditemukan.'], 404)]);
+
+        $this->withCmsSession()
+            ->get('/cms/openapi.yaml')
+            ->assertNotFound()
+            ->assertInertia(fn (Assert $page) => $page->component('error')->where('message', 'Dokumen tidak ditemukan.'));
     }
 
     private function withCmsSession(string $role = 'SUPER_ADMIN'): self

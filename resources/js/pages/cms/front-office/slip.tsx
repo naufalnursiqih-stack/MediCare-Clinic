@@ -4,7 +4,7 @@ import { Printer, UserPlus } from 'lucide-react';
 import CmsLayout from '@/layouts/cms-layout';
 import { buttonClass } from '@/lib/cms';
 import { formatTime } from '@/lib/clinic';
-import { formatLongDate } from '@/lib/utils';
+import { formatCurrency, formatLongDate } from '@/lib/utils';
 import type { Visit } from '@/types/clinic';
 
 /**
@@ -44,10 +44,17 @@ export default function Slip({ visit }: { visit: Visit }) {
                     RM {visit.patient.medicalRecordNumber ?? '-'} · {visit.patient.companyName ?? 'Umum'}
                 </p>
                 <p className="mt-2 inline-flex rounded-full bg-primary-soft px-3 py-1 text-xs font-semibold text-primary">
-                    {visit.purpose === 'MCU' ? `MCU ${visit.mcuTypeLabel} · ${visit.packageName}` : visit.destinationPoli}
+                    MCU {visit.mcuTypeLabel} · {visit.packageName}
+                    {visit.includesTreadmill && ' + Treadmill'}
                 </p>
+                {visit.totalPrice !== null && (
+                    <p className="mt-1 text-xs text-slate-500">
+                        Total {formatCurrency(visit.totalPrice)}
+                        {visit.treadmillPrice !== null && ` (treadmill ${formatCurrency(visit.treadmillPrice)})`}
+                    </p>
+                )}
 
-                {stations.length > 0 ? (
+                {stations.length > 0 && (
                     <ol className="mt-5 space-y-2 border-t border-dashed border-slate-300 pt-4 text-left text-sm">
                         {stations.map((station) => (
                             <li key={station.id} className="flex items-center gap-3">
@@ -59,8 +66,6 @@ export default function Slip({ visit }: { visit: Visit }) {
                             </li>
                         ))}
                     </ol>
-                ) : (
-                    visit.complaint && <p className="mt-4 border-t border-dashed border-slate-300 pt-4 text-left text-sm">Keluhan: {visit.complaint}</p>
                 )}
             </div>
         </CmsLayout>

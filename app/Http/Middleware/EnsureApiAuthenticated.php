@@ -22,7 +22,10 @@ class EnsureApiAuthenticated
         if (! $this->session->check($guard)) {
             Inertia::flash('error', 'Silakan masuk terlebih dahulu.');
 
-            return redirect()->guest(route($guard === 'cms' ? 'cms.login' : 'login'));
+            $login = route($guard === 'cms' ? 'cms.login' : 'login');
+
+            // Hanya halaman GET yang diingat; form POST/PATCH tidak bisa dibuka ulang setelah login.
+            return $request->isMethod('GET') ? redirect()->guest($login) : redirect()->to($login);
         }
 
         return $next($request);

@@ -5,11 +5,14 @@ use App\Http\Middleware\EnsureStaffRole;
 use App\Http\Middleware\HandleInertiaRequests;
 use App\Services\Meidac\MeidacApiException;
 use App\Support\ApiSession;
+use App\Support\SafeRedirect;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
 use Illuminate\Http\Request;
+use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
+use Symfony\Component\HttpFoundation\Response as SymfonyResponse;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 
 return Application::configure(basePath: dirname(__DIR__))
@@ -43,12 +46,17 @@ return Application::configure(basePath: dirname(__DIR__))
          * - request POST/PATCH/PUT → kembali ke form dengan pesan & error per field
          */
         $exceptions->render(function (MeidacApiException $exception, Request $request) {
-            $guard = $request->is('cms', 'cms/*') ? 'cms' : 'patient';
+            $guard = SafeRedirect::areaOf($request);
             $session = app(ApiSession::class);
 
             if ($exception->isUnauthorized() && $session->check($guard)) {
                 $session->logout($guard);
                 Inertia::flash('error', 'Sesi login Anda telah berakhir. Silakan masuk kembali.');
+
+                // Setelah login ulang, petugas/pasien kembali ke halaman yang sedang dibuka.
+                if ($request->isMethod('GET')) {
+                    redirect()->setIntendedUrl($request->fullUrl());
+                }
 
                 return redirect()->route($guard === 'cms' ? 'cms.login' : 'login');
             }
@@ -66,10 +74,30 @@ return Application::configure(basePath: dirname(__DIR__))
             Inertia::flash('error', $exception->getMessage());
 
             // Form portal & CMS memakai 'companySelection' untuk dropdown perusahaan.
-            return back()->withErrors($exception->fieldErrors([
+            return SafeRedirect::back($request)->withErrors($exception->fieldErrors([
                 'companyId' => 'companySelection',
                 'companyName' => 'companyNameOther',
             ]));
+        });
+
+        // Validasi gagal tanpa halaman sebelumnya: tetap di area yang sama (CMS tidak terlempar ke beranda portal).
+        $exceptions->render(function (ValidationException $exception, Request $request) {
+            if ($exception->redirectTo === null && ! $request->expectsJson()) {
+                $exception->redirectTo(SafeRedirect::back($request)->getTargetUrl());
+            }
+
+            return null;
+        });
+
+        // Token CSRF kedaluwarsa (419), mis. halaman dibiarkan terbuka lama: kembali ke halaman tadi, bukan layar error.
+        $exceptions->respond(function (SymfonyResponse $response, Throwable $exception, Request $request) {
+            if ($response->getStatusCode() !== 419 || $request->is('api/*')) {
+                return $response;
+            }
+
+            Inertia::flash('error', 'Halaman sudah terlalu lama dibuka. Silakan ulangi lagi.');
+
+            return SafeRedirect::back($request);
         });
 
         // 403 / 404 dari aplikasi ini (mis. kunjungan bukan milik pasien) ditampilkan dengan halaman error Inertia.

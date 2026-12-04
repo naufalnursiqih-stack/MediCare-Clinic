@@ -7,6 +7,7 @@ use App\Services\Meidac\LoginResult;
 use App\Services\Meidac\MeidacApi;
 use App\Services\Meidac\MeidacApiException;
 use App\Support\ApiSession;
+use App\Support\SafeRedirect;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
@@ -44,7 +45,7 @@ class PatientLoginController extends Controller
         $this->session->login('patient', $login->token, [...$login->user, ...$this->sessionProfile($login->token)]);
         Inertia::flash('success', $response->message ?: 'Login berhasil.');
 
-        return redirect()->intended(route('visit.create'));
+        return SafeRedirect::intended(SafeRedirect::PATIENT, route('visit.create'));
     }
 
     /**
