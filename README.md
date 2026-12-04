@@ -2,8 +2,11 @@
 
 **MEIDAC** (*Medical Integration for Digital Administration and Care*) adalah aplikasi web untuk Klinik Sagraha Husada. Isinya dua bagian:
 
-- **Portal Pasien**: pasien mendaftar, login, memilih tujuan kunjungan (MCU / Pelayanan Umum), mengisi persetujuan dengan tanda tangan digital, lalu mendapat nomor antrean.
-- **CMS Petugas** (`/cms`): petugas klinik mengelola data pasien, perusahaan mitra, paket MCU, dan item pemeriksaan.
+- **Portal Pasien**: pasien mendaftar, login, memilih tujuan kunjungan, mengisi persetujuan dengan tanda tangan digital, lalu mendapat nomor antrean. Di halaman antrean, pasien bisa melihat hasil antropometri yang diisi Front Office secara langsung (realtime).
+- **CMS Petugas** (`/cms`), dibagi per role:
+  - **Super User**: data master (pasien, perusahaan mitra, paket MCU, item pemeriksaan).
+  - **Front Office**: registrasi peserta MCU dan antropometri, antrean dan routing stasiun, rombongan perusahaan, billing.
+  - **Poli MCU**: anamnesa dan pemeriksaan fisik, monitoring stasiun, resume, dan Fit to Work.
 
 Data utama (pasien, perusahaan, paket MCU, pemeriksaan, akun) **disimpan di backend MEIDAC API Fase 1** yang terpisah. Aplikasi ini memanggil API tersebut dari sisi server Laravel.
 
@@ -11,6 +14,7 @@ Data utama (pasien, perusahaan, paket MCU, pemeriksaan, akun) **disimpan di back
 
 ## Daftar Isi
 
+0. [Pembaruan 4 Desember 2026](#pembaruan-4-desember-2026)
 1. [Teknologi](#teknologi)
 2. [Kebutuhan Sistem](#kebutuhan-sistem)
 3. [Setup Cepat](#setup-cepat)
@@ -23,6 +27,97 @@ Data utama (pasien, perusahaan, paket MCU, pemeriksaan, akun) **disimpan di back
 10. [Testing](#testing)
 11. [Catatan Penting](#catatan-penting)
 12. [Troubleshooting](#troubleshooting)
+13. [Deploy ke Vercel](#deploy-ke-vercel)
+
+---
+
+## Pembaruan 4 Desember 2026
+
+Ringkasan perubahan hari ini, mengikuti daftar permintaan 12 poin. Poin 11 (audit log) ditunda.
+
+### Alur kunjungan MCU sekarang
+
+```
+Pasien (portal)                     Front Office                         Poli MCU
+───────────────                     ────────────                         ────────
+Tujuan Kunjungan (MCU)
+  → Persetujuan + tanda tangan
+  → Halaman antrean (M-001) ◄─────── Verifikasi data pasien (terisi otomatis)
+     └ kartu Antropometri ◄──realtime── Foto pasien (kamera)
+                                       Antropometri & tanda vital (wajib)
+                                       Paket MCU + tambahan Treadmill
+                                       → Slip antrean + rute stasiun ─────► Anamnesa & Pemeriksaan Fisik
+                                                                           → Stasiun (Lab, Rontgen, Audio, EKG, Treadmill)
+                                                                           → Resume & Fit to Work → Sertifikat
+```
+
+### Perubahan per bagian
+
+| No | Perubahan | Di mana |
+|---|---|---|
+| 1 | **Foto pasien lewat kamera.** Bisa diambil pasien sendiri (Profil) atau petugas (Pendaftaran Front Office). Foto tampil di halaman pemeriksaan dokter. Foto disimpan di database (tabel `patient_photos`) karena disk Vercel tidak permanen. | `/profil`, `/cms/front-office/pendaftaran` |
+| 2 | **Verifikasi kunjungan portal terisi otomatis.** Nama, NIK, HP, alamat, dan jabatan diambil dari master pasien dan bisa dikoreksi. Hanya data yang berubah yang dikirim ke backend. | Pendaftaran Front Office |
+| 3 | **Tambahan Treadmill** dengan harga jelas (default Rp500.000). Otomatis dicentang untuk peserta berumur 30 tahun ke atas. Tidak dikenai biaya bila paket sudah berisi treadmill. Harga ikut tampil di slip, total, dan invoice perusahaan. | Pendaftaran, slip, billing |
+| 4 | **Kode paket MCU otomatis** melanjutkan pola kode yang ada (mis. `KMU-012` → `KMU-013`). Kode yang sudah dipakai ditandai dan ditolak saat disimpan. | `/cms/mcu-packages/create` |
+| 5 | **Jenis kunjungan disederhanakan.** Pasien memilih tujuan di halaman *Tujuan Kunjungan*. *Pelayanan Umum* tetap tampil dengan label "Segera hadir", dan sistem saat ini memproses MCU. Pilihan jenis kunjungan di Front Office dihapus. | `/tujuan`, Front Office |
+| 6 | **Redirect lebih aman.** Lihat [Redirect & fallback](#redirect--fallback). | Seluruh aplikasi |
+| 7 | **Antropometri pindah ke Front Office** dan diisi saat registrasi (tinggi, berat, tensi wajib; lingkar perut, nadi, napas, suhu opsional). Tinggi badan diambil dari MCU sebelumnya bila ada. Peserta rombongan yang belum diukur diberi tombol **Ukur** di menu Antrean. | Pendaftaran, `/cms/front-office/antrian` |
+| 8 | **Pembagian pemeriksaan:** antropometri & tanda vital di Front Office, hasil per stasiun di Monitoring Stasiun, anamnesa & pemeriksaan fisik di dokter Poli MCU. | — |
+| 9–10 | **Form Poli MCU mengikuti form lama.** Isinya *A. Anamnesa* (keluhan, riwayat penyakit, kebiasaan, anamnesa okupasi) dan *B. Pemeriksaan Fisik* (umum s.d. refleks, odontogram, catatan lain, tanggal kontrol). Tiap item diberi label **Wajib** atau **Opsional**. Item wajib otomatis bernilai normal, jadi dokter cukup mengubah yang tidak normal. Temuan tidak normal otomatis masuk ke resume. | `/cms/poli-mcu/pemeriksaan` |
+| 12 | **Checkbox dirapikan.** Checkbox grup/"Semua normal" hanya muncul bila grup berisi 2 item atau lebih. Tombol dobel di antrean dihapus. | Paket MCU, Poli MCU |
+
+### Tambahan dari hasil pengujian menyeluruh
+
+- **Halaman antrean pasien menampilkan status sebenarnya:** menunggu registrasi, sudah terdaftar, sedang diperiksa, atau selesai.
+- **Antropometri realtime di halaman antrean pasien.** Halaman memuat ulang data antropometri dan status setiap 5 detik tanpa refresh, lengkap dengan IMT, obesitas sentral, dan kategori tekanan darah.
+- **Pasien walk-in** (didaftarkan langsung di Front Office) tidak diminta mengisi persetujuan portal lagi dan langsung melihat antreannya.
+- **Tidak ada nomor antrean ganda.** Check-in rombongan memakai kunjungan hari ini bila peserta sudah terdaftar. Bila peserta masih menunggu verifikasi portal, petugas diarahkan ke menu Pendaftaran.
+- **Pesan gagal check-in rombongan** kini tampil di atas daftar peserta.
+- **Unduh OpenAPI** menampilkan halaman error yang rapi bila dokumen backend tidak tersedia, bukan error 500.
+- **Perbaikan untuk PostgreSQL (Neon):** nomor antrean tidak lagi memakai `MAX() ... FOR UPDATE` yang ditolak PostgreSQL.
+
+### Redirect & fallback
+
+| Kejadian | Hasil |
+|---|---|
+| Membuka halaman tanpa login | Diarahkan ke login. Setelah login, kembali ke halaman tadi |
+| Halaman tadi bukan hak role petugas / beda area (portal vs CMS) | Diarahkan ke beranda role, bukan halaman error |
+| Sesi backend habis saat membuka halaman | Logout otomatis. Setelah login ulang, kembali ke halaman yang sama |
+| Form dikirim saat sesi sudah habis | Setelah login, ke beranda (form tidak dibuka ulang) |
+| Halaman terlalu lama dibuka (error 419) | Kembali ke halaman tadi dengan pesan "Silakan ulangi lagi" |
+| Link antrean/persetujuan tanpa kunjungan yang valid | Diarahkan ke `/tujuan`, yang meneruskan ke kunjungan hari ini bila ada |
+| Error validasi tanpa halaman sebelumnya | Tetap di area yang sama (CMS tidak terlempar ke beranda portal) |
+
+### Perubahan database
+
+Tiga migrasi baru. Jalankan `php artisan migrate` di lokal, dan **jalankan juga di Neon sebelum deploy** (lihat [Deploy ke Vercel](#deploy-ke-vercel)).
+
+| Migrasi | Isi |
+|---|---|
+| `2026_12_04_193507_add_structured_examination_to_mcu_examinations_table` | `measured_by`, `measured_at`, `anamnesis` (json), `physical_exam` (json), `odontogram` (json), `other_notes`, `control_date` |
+| `2026_12_04_193509_add_treadmill_to_patient_visits_table` | `includes_treadmill`, `treadmill_price` |
+| `2026_12_04_193510_create_patient_photos_table` | Tabel `patient_photos` (satu foto per pasien) |
+
+### File baru yang penting
+
+| File | Fungsi |
+|---|---|
+| `app/Services/Mcu/ExaminationForm.php` | Satu sumber daftar item anamnesa & pemeriksaan fisik (wajib/opsional, nilai normal, sisi kanan/kiri) |
+| `app/Services/Mcu/Anthropometry.php` | Aturan, simpan, dan ringkasan antropometri |
+| `app/Services/Mcu/PackageCodeGenerator.php` | Kode paket MCU otomatis |
+| `app/Support/SafeRedirect.php` | Redirect dengan fallback per area dan role |
+| `app/Http/Controllers/Cms/FrontOffice/AnthropometryController.php` | Halaman **Ukur** antropometri dari menu Antrean |
+| `app/Http/Controllers/Cms/PatientPhotoController.php`, `app/Models/PatientPhoto.php` | Foto pasien |
+| `config/clinic.php` | Harga & umur minimal treadmill |
+| `resources/js/components/camera-capture.tsx` | Ambil foto lewat kamera |
+| `resources/js/components/cms/anthropometry.tsx` | Isian & ringkasan antropometri (dipakai FO, dokter, dan pasien) |
+
+### Status pengujian
+
+- 72 test otomatis lulus (`php artisan test`), TypeScript bersih (`npx tsc --noEmit`).
+- Semua halaman per role (Super User, Front Office, Poli MCU, pasien) dibuka tanpa error server maupun error di console browser.
+- Alur lengkap dicoba: kunjungan portal → persetujuan → verifikasi FO → stasiun → resume → sertifikat, billing (invoice & lunas), dan rombongan (unggah CSV & check-in).
+- Pengujian memakai **API tiruan** di lokal. Perlu dicoba sekali dengan akun asli backend (REGISTRATION dan DOCTOR). Fitur kamera perlu dicoba di perangkat yang punya kamera.
 
 ---
 
@@ -173,6 +268,8 @@ Nilai penting di `.env` (sudah terisi dari `.env.example`):
 | `MEIDAC_API_URL` | `https://be-dev-meidacv1-kuc4.vercel.app` | Alamat backend MEIDAC API |
 | `MEIDAC_API_TIMEOUT` | `20` | Batas waktu request ke backend (detik) |
 | `INERTIA_SSR_ENABLED` | `false` | Server-side rendering tidak dipakai |
+| `TREADMILL_PRICE` | `500000` | Harga tambahan treadmill (opsional, tidak perlu ditulis bila memakai default) |
+| `TREADMILL_MIN_AGE` | `30` | Umur minimal treadmill otomatis dicentang (opsional) |
 
 Setelah mengubah `.env`, jalankan:
 
@@ -194,7 +291,15 @@ Buka **`/cms/login`**. Contoh akun dari dokumentasi API:
 |---|---|---|
 | `registration@meidac.test` | `Password123!` | REGISTRATION |
 
-Role yang tersedia: `SUPER_ADMIN`, `REGISTRATION`, `DOCTOR`, `FINANCE`, `MANAGEMENT`. Hanya **SUPER_ADMIN** dan **REGISTRATION** yang bisa menambah dan mengubah data master.
+Role backend dipetakan ke menu CMS seperti ini:
+
+| Role backend | Menu CMS |
+|---|---|
+| `SUPER_ADMIN`, `MANAGEMENT` | **Super User** (semua menu) |
+| `REGISTRATION`, `FINANCE` | **Front Office** |
+| `DOCTOR` | **Poli MCU** |
+
+Hak ubah data tetap dicek ulang oleh backend.
 
 > Akun petugas **tidak bisa** dipakai di halaman login pasien (`/login`), begitu juga sebaliknya.
 
@@ -220,10 +325,10 @@ Belum ada akun pasien bawaan. Ada dua cara membuatnya:
 | `/verify-email` | Hasil verifikasi email | – |
 | `/login` | Login pasien | – |
 | `/profil` | Profil pasien + riwayat kunjungan | ✔ |
-| `/tujuan` | Pilih tujuan kunjungan | ✔ |
+| `/tujuan` | Pilih tujuan kunjungan (MCU; Pelayanan Umum segera hadir) | ✔ |
 | `/consent?visitId=…` | Persetujuan, tanda tangan, preview | ✔ |
 | `/consent/{mcu\|hiv\|narkoba}` | Baca dokumen persetujuan | ✔ |
-| `/antrian?visitId=…` | Nomor antrean | ✔ |
+| `/antrian?visitId=…` | Nomor antrean, status kunjungan, antropometri realtime | ✔ |
 
 ### CMS Petugas
 
@@ -235,6 +340,15 @@ Belum ada akun pasien bawaan. Ada dua cara membuatnya:
 | `/cms/companies` | Perusahaan mitra + paket MCU perusahaan |
 | `/cms/mcu-packages` | Paket MCU, checklist pemeriksaan, riwayat harga |
 | `/cms/examinations` | Master item pemeriksaan |
+| `/cms/front-office` | Beranda Front Office |
+| `/cms/front-office/pendaftaran` | Registrasi & verifikasi peserta MCU, foto, antropometri, paket, treadmill |
+| `/cms/front-office/antrian` | Antrean & routing stasiun, tombol **Ukur** antropometri |
+| `/cms/front-office/rombongan` | Rombongan MCU perusahaan (unggah CSV, check-in) |
+| `/cms/front-office/billing` | Billing perusahaan (invoice, tandai lunas) |
+| `/cms/poli-mcu` | Beranda Poli MCU |
+| `/cms/poli-mcu/pemeriksaan` | Anamnesa & pemeriksaan fisik |
+| `/cms/poli-mcu/monitoring` | Monitoring & hasil per stasiun |
+| `/cms/poli-mcu/resume` | Resume & Fit to Work, sertifikat |
 
 Daftar lengkap route bisa dilihat dengan:
 
@@ -259,9 +373,12 @@ app/
 │   │   ├── ServiceController.php
 │   │   └── VisitController.php
 │   └── Middleware/            # Inertia & cek login (api.auth:patient / api.auth:cms)
-├── Models/                    # PatientVisit, VisitConsent (database lokal)
+├── Models/                    # PatientVisit, VisitConsent, McuExamination, PatientPhoto, dll. (database lokal)
+├── Services/Mcu/              # Logika MCU: registrasi, antropometri, form pemeriksaan, Fit to Work, kode paket
 ├── Services/Meidac/           # Client MEIDAC API, cache, pembaca respons
-└── Support/ApiSession.php     # Penyimpanan token login di session
+└── Support/                   # ApiSession (token login di session), SafeRedirect (redirect + fallback)
+
+config/clinic.php              # Harga & umur minimal treadmill
 
 resources/js/
 ├── app.tsx                    # Entry point Inertia
@@ -309,7 +426,7 @@ npm run build
 
 ## Catatan Penting
 
-- **Kunjungan, persetujuan, dan antrean disimpan di database lokal.** Backend MEIDAC Fase 1 belum menyediakan endpoint untuk ketiganya. Nomor antrean dipisah per layanan per hari (`M-001` untuk MCU, `U-001` untuk Umum).
+- **Kunjungan, persetujuan, antrean, pemeriksaan, dan foto pasien disimpan di database lokal** (SQLite di lokal, PostgreSQL Neon di Vercel). Backend MEIDAC Fase 1 belum menyediakan endpoint untuk data ini. Nomor antrean MCU berurutan per hari (`M-001`, `M-002`, …).
 - **Backend cukup lambat (±2–4 detik per request)** karena diproses di region Vercel `iad1` (Amerika). Untuk mengurangi waktu tunggu, aplikasi ini:
   - menyimpan data master (perusahaan, paket MCU, checklist pemeriksaan) di cache selama 5 menit. Cache otomatis dibuang setiap ada perubahan data.
   - menyimpan profil pasien di session selama 5 menit.
@@ -333,3 +450,74 @@ npm run build
 | Data di CMS terlihat lama | Cache data master berlaku 5 menit. Hapus manual dengan `php artisan cache:clear` |
 | Halaman terasa lambat | Lihat [Catatan Penting](#catatan-penting); jalankan lewat Laragon, bukan `php artisan serve` |
 | Dropdown provinsi/kota kosong | Data wilayah diambil dari `emsifa.com` langsung oleh browser; cek koneksi internet |
+| Semua halaman error 500 dan log berisi `No application encryption key` padahal `APP_KEY` ada di `.env` | Ada file `.env.local` buatan Vercel CLI di root project. `php artisan serve` memakainya sebagai pengganti `.env`. Pindahkan atau hapus file itu |
+| Kamera tidak muncul saat ambil foto | Izinkan akses kamera di browser. Kamera hanya bisa dipakai di `localhost` atau HTTPS |
+| Antropometri di halaman antrean pasien tidak berubah | Data diperbarui tiap 5 detik selama halaman terbuka. Pastikan Front Office sudah menekan **Simpan** |
+
+---
+
+## Deploy ke Vercel
+
+Aplikasi live di **https://meidac.vercel.app** (runtime `vercel-php`, database PostgreSQL Neon). Konfigurasi ada di `vercel.json` dan `api/index.php`.
+
+Langkah manual (PowerShell, dari folder project):
+
+1. **Cek test**
+
+   ```powershell
+   php artisan test --compact
+   ```
+
+2. **Commit & push**
+
+   ```powershell
+   git add -A
+   ```
+
+   ```powershell
+   git commit -m "Pesan commit"
+   ```
+
+   ```powershell
+   git push origin main
+   ```
+
+3. **Migrasi database Neon** (wajib bila ada migrasi baru, lakukan sebelum deploy)
+
+   ```powershell
+   vercel env pull .vercel\.env.production --environment=production --yes
+   ```
+
+   ```powershell
+   Get-Content .vercel\.env.production | ForEach-Object { if ($_ -match '^NEON_DATABASE_URL_UNPOOLED="?(.*?)"?$') { $env:DB_URL = $matches[1] } }; $env:DB_CONNECTION = 'pgsql'
+   ```
+
+   ```powershell
+   php -d extension=pdo_pgsql artisan migrate:status
+   ```
+
+   ```powershell
+   php -d extension=pdo_pgsql artisan migrate --force
+   ```
+
+   Hapus kredensial setelah selesai:
+
+   ```powershell
+   Remove-Item Env:DB_URL, Env:DB_CONNECTION; Remove-Item .vercel\.env.production
+   ```
+
+4. **Deploy**
+
+   ```powershell
+   vercel deploy --prod
+   ```
+
+5. **Cek log bila ada error**
+
+   ```powershell
+   vercel logs https://meidac.vercel.app
+   ```
+
+> File env dari Vercel disimpan di dalam folder `.vercel` (sudah di-ignore git), jangan di root project. File `.env.local` di root membuat `php artisan serve` lokal error 500.
+>
+> Di Vercel, koneksi Neon memakai env `PGOPTIONS=endpoint=<id-endpoint-neon>` karena library PostgreSQL di runtime Vercel belum mendukung SNI.
