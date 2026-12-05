@@ -32,7 +32,7 @@ export const stationStatusLabels: Record<StationStatus, string> = {
 
 export const purposeShort: Record<VisitPurpose, string> = {
     MCU: 'MCU',
-    GENERAL: 'Berobat',
+    GENERAL: 'Umum',
     CONTROL: 'Kontrol',
 };
 

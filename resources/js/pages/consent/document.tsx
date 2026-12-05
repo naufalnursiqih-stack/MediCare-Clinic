@@ -13,7 +13,7 @@ type ConsentDocumentPageProps = {
     visitId: string | null;
 };
 
-/** Halaman baca dokumen persetujuan: `/consent/mcu`, `/consent/hiv`, `/consent/narkoba`. */
+/** Halaman baca dokumen persetujuan: `/consent/mcu`, `/consent/hiv`, `/consent/narkoba`, `/consent/umum`. */
 export default function ConsentDocumentPage({ document: documentKey, visitId }: ConsentDocumentPageProps) {
     const document = findConsentDocument(documentKey);
     const backUrl = withVisitId('/consent', visitId);

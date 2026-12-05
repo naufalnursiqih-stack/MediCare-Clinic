@@ -9,6 +9,7 @@ import type { Visit } from '@/types/clinic';
 
 /**
  * Slip antrean: nomor, identitas singkat, dan checklist stasiun yang wajib dilalui peserta MCU.
+ * Pelayanan Umum: tujuan Poli Umum dan tarif konsultasi yang dibayar pasien.
  * Tombol cetak memakai dialog cetak browser (bisa ke printer thermal / PDF).
  */
 export default function Slip({ visit }: { visit: Visit }) {
@@ -17,7 +18,7 @@ export default function Slip({ visit }: { visit: Visit }) {
     return (
         <CmsLayout
             title="Slip Antrean"
-            description="Serahkan slip ini kepada pasien. Stasiun dicentang petugas tiap unit."
+            description={visit.purpose === 'MCU' ? 'Serahkan slip ini kepada pasien. Stasiun dicentang petugas tiap unit.' : 'Serahkan slip ini kepada pasien. Pasien menunggu dipanggil di Poli Umum.'}
             actions={
                 <>
                     <Link href="/cms/front-office/pendaftaran" className={buttonClass.secondary}>
@@ -43,15 +44,32 @@ export default function Slip({ visit }: { visit: Visit }) {
                 <p className="text-xs text-slate-500">
                     RM {visit.patient.medicalRecordNumber ?? '-'} · {visit.patient.companyName ?? 'Umum'}
                 </p>
-                <p className="mt-2 inline-flex rounded-full bg-primary-soft px-3 py-1 text-xs font-semibold text-primary">
-                    MCU {visit.mcuTypeLabel} · {visit.packageName}
-                    {visit.includesTreadmill && ' + Treadmill'}
-                </p>
-                {visit.totalPrice !== null && (
-                    <p className="mt-1 text-xs text-slate-500">
-                        Total {formatCurrency(visit.totalPrice)}
-                        {visit.treadmillPrice !== null && ` (treadmill ${formatCurrency(visit.treadmillPrice)})`}
-                    </p>
+                {visit.purpose === 'MCU' ? (
+                    <>
+                        <p className="mt-2 inline-flex rounded-full bg-primary-soft px-3 py-1 text-xs font-semibold text-primary">
+                            MCU {visit.mcuTypeLabel} · {visit.packageName}
+                            {visit.includesTreadmill && ' + Treadmill'}
+                        </p>
+                        {visit.totalPrice !== null && (
+                            <p className="mt-1 text-xs text-slate-500">
+                                Total {formatCurrency(visit.totalPrice)}
+                                {visit.treadmillPrice !== null && ` (treadmill ${formatCurrency(visit.treadmillPrice)})`}
+                            </p>
+                        )}
+                    </>
+                ) : (
+                    <>
+                        <p className="mt-2 inline-flex rounded-full bg-primary-soft px-3 py-1 text-xs font-semibold text-primary">
+                            {visit.purposeLabel} · {visit.destinationPoli ?? 'Poli Umum'}
+                        </p>
+                        {visit.complaint && <p className="mt-2 text-xs text-slate-500">Keluhan: {visit.complaint}</p>}
+                        {visit.consultationFee !== null && (
+                            <p className="mt-3 border-t border-dashed border-slate-300 pt-3 text-sm text-navy">
+                                Tarif konsultasi <span className="font-bold">{formatCurrency(visit.consultationFee)}</span>
+                                <span className="block text-xs text-slate-500">Dibayar pasien di Front Office</span>
+                            </p>
+                        )}
+                    </>
                 )}
 
                 {stations.length > 0 && (

@@ -2,11 +2,12 @@
 
 **MEIDAC** (*Medical Integration for Digital Administration and Care*) adalah aplikasi web untuk Klinik Sagraha Husada. Isinya dua bagian:
 
-- **Portal Pasien**: pasien mendaftar, login, memilih tujuan kunjungan, mengisi persetujuan dengan tanda tangan digital, lalu mendapat nomor antrean. Di halaman antrean, pasien bisa melihat hasil antropometri yang diisi Front Office secara langsung (realtime).
+- **Portal Pasien**: pasien mendaftar, login, memilih tujuan kunjungan (**Medical Check Up** atau **Pelayanan Umum**), mengisi persetujuan dengan tanda tangan digital, lalu mendapat nomor antrean. Di halaman antrean, pasien bisa melihat hasil antropometri yang diisi Front Office secara langsung (realtime).
 - **CMS Petugas** (`/cms`), dibagi per role:
   - **Super User**: data master (pasien, perusahaan mitra, paket MCU, item pemeriksaan).
-  - **Front Office**: registrasi peserta MCU dan antropometri, antrean dan routing stasiun, rombongan perusahaan, billing.
+  - **Front Office**: registrasi pasien MCU & Pelayanan Umum, antropometri, antrean dan routing stasiun, rombongan perusahaan, billing.
   - **Poli MCU**: anamnesa dan pemeriksaan fisik, monitoring stasiun, resume, dan Fit to Work.
+  - **Poli Umum** (dokter yang sama dengan Poli MCU): pemeriksaan pasien Pelayanan Umum, yaitu anamnesis, pemeriksaan, diagnosis, tindakan & resep.
 
 Data utama (pasien, perusahaan, paket MCU, pemeriksaan, akun) **disimpan di backend MEIDAC API Fase 1** yang terpisah. Aplikasi ini memanggil API tersebut dari sisi server Laravel.
 
@@ -14,6 +15,7 @@ Data utama (pasien, perusahaan, paket MCU, pemeriksaan, akun) **disimpan di back
 
 ## Daftar Isi
 
+0. [Pembaruan 5 Desember 2026 — Pelayanan Umum](#pembaruan-5-desember-2026--pelayanan-umum)
 0. [Pembaruan 4 Desember 2026](#pembaruan-4-desember-2026)
 1. [Teknologi](#teknologi)
 2. [Kebutuhan Sistem](#kebutuhan-sistem)
@@ -31,6 +33,72 @@ Data utama (pasien, perusahaan, paket MCU, pemeriksaan, akun) **disimpan di back
 
 ---
 
+## Pembaruan 5 Desember 2026 — Pelayanan Umum
+
+**Pelayanan Umum sudah aktif.** Sebelumnya kartu ini tampil dengan label "Segera hadir". Sekarang pasien bisa memilihnya, dan alurnya berjalan dari portal sampai dokter.
+
+### Alur kunjungan Pelayanan Umum
+
+```
+Pasien (portal)                     Front Office                         Poli Umum (dokter)
+───────────────                     ────────────                         ──────────────────
+Foto wajah (kamera)
+  → Tujuan Kunjungan: Pelayanan Umum
+  → Persetujuan Umum + tanda tangan
+  → Halaman antrean (U-001) ◄─────── Verifikasi data pasien
+     └ Antropometri realtime ◄──────── Keluhan utama (wajib)
+     └ status "menunggu dokter"        Antropometri & tanda vital
+                                       Tarif konsultasi (dibayar pasien)
+                                       → Slip antrean (tanpa stasiun) ───► Anamnesis, pemeriksaan fisik,
+                                                                           diagnosis, tindakan & resep
+                                                                           → kunjungan selesai
+```
+
+### Perubahan per bagian
+
+| Bagian | Perubahan |
+|---|---|
+| **Portal `/tujuan`** | Kartu *Pelayanan Umum* bisa dipilih. Nomor antrean terpisah dari MCU: `U-001`, `U-002`, dst. (MCU tetap `M-001`). |
+| **Persetujuan** | Kunjungan Pelayanan Umum hanya meminta satu dokumen, **Persetujuan Umum (General Consent)** di `/consent/umum`. Dokumen MCU, HIV, dan narkoba tetap khusus kunjungan MCU. Server menolak dokumen yang tidak sesuai jenis kunjungan. |
+| **Antrean pasien** | Teks status menyesuaikan Pelayanan Umum (menunggu dipanggil dokter, sedang diperiksa, selesai lalu bayar di Front Office). Antropometri tetap tampil realtime. |
+| **Front Office: Pendaftaran** | Ada pilihan **Jenis kunjungan** (MCU / Pelayanan Umum) untuk pasien walk-in. Kunjungan dari portal mengikuti pilihan pasien. Pelayanan Umum: isi **keluhan utama** dan antropometri, tanpa paket MCU, dengan ringkasan tarif konsultasi. |
+| **Front Office: Antrian & Routing** | Filter **Semua / MCU / Umum** beserta jumlahnya. Untuk kunjungan umum, kolom layanan menampilkan keluhan dan tarif, kolom progres menampilkan Poli Umum dan diagnosis. Tombol **Ukur** antropometri berlaku juga untuk kunjungan umum. |
+| **Slip antrean** | Kunjungan umum menampilkan tujuan Poli Umum, keluhan, dan **tarif konsultasi**. |
+| **Menu Poli Umum** (role DOCTOR) | Beranda `/cms/poli-umum` berisi antrean menunggu, selesai hari ini, dan jumlah yang belum diverifikasi FO. Halaman pemeriksaan `/cms/poli-umum/pemeriksaan/{id}` memuat anamnesis, pemeriksaan fisik, diagnosis (wajib), tindakan & edukasi, resep, catatan/rujukan, tanda vital dari FO, dan riwayat Poli Umum pasien. Setelah disimpan, kunjungan selesai dan pasien berikutnya otomatis dibuka. |
+| **Beranda FO & Peta Role** | Statistik "Terdaftar hari ini" memisahkan MCU dan Pelayanan Umum. Unit Poli Umum di Peta Role berstatus *Tersedia*. |
+
+### Keputusan bawaan (bisa diubah)
+
+- **Tarif konsultasi** Rp75.000, diatur lewat `GENERAL_CONSULTATION_FEE` di `.env`. Tarif disimpan per kunjungan, jadi perubahan tarif tidak mengubah kunjungan lama.
+- **Dibayar langsung oleh pasien.** Tarif tidak masuk invoice perusahaan (billing perusahaan tetap khusus MCU).
+- **Dokter Poli Umum = akun DOCTOR yang sama** dengan Poli MCU. Backend belum punya role terpisah, jadi menu Poli Umum ditambahkan di sidebar dokter (dan Super User).
+
+### Perubahan database
+
+Dua migrasi baru. **Jalankan juga di Neon sebelum deploy.**
+
+| Migrasi | Isi |
+|---|---|
+| `2026_12_05_202107_add_consultation_fee_to_patient_visits_table` | Kolom `consultation_fee` di `patient_visits` |
+| `2026_12_05_202108_create_general_consultations_table` | Tabel `general_consultations` (hasil pemeriksaan dokter Poli Umum) |
+
+### File baru yang penting
+
+| File | Fungsi |
+|---|---|
+| `app/Http/Controllers/Cms/PoliUmum/HomeController.php` | Beranda & antrean Poli Umum |
+| `app/Http/Controllers/Cms/PoliUmum/ConsultationController.php` | Pemeriksaan dokter Poli Umum |
+| `app/Models/GeneralConsultation.php` | Hasil pemeriksaan Poli Umum |
+| `resources/js/pages/cms/poli-umum/home.tsx`, `consultation.tsx` | Halaman Poli Umum |
+| `tests/Feature/GeneralServiceTest.php` | 10 test alur Pelayanan Umum |
+
+### Status pengujian
+
+- 84 test otomatis lulus, TypeScript bersih, `npm run build` berhasil.
+- Dicoba di browser dengan API tiruan: portal pilih Pelayanan Umum → persetujuan umum → `U-001` → verifikasi FO (keluhan + antropometri, slip dengan tarif) → filter antrean Umum → antropometri tampil realtime di halaman pasien → dokter Poli Umum menyimpan diagnosis & resep → kunjungan selesai. Tidak ada error server maupun error console.
+
+---
+
 ## Pembaruan 4 Desember 2026
 
 Ringkasan perubahan hari ini, mengikuti daftar permintaan 12 poin. Poin 11 (audit log) ditunda.
@@ -40,10 +108,11 @@ Ringkasan perubahan hari ini, mengikuti daftar permintaan 12 poin. Poin 11 (audi
 ```
 Pasien (portal)                     Front Office                         Poli MCU
 ───────────────                     ────────────                         ────────
-Tujuan Kunjungan (MCU)
+Foto wajah (kamera)
+  → Tujuan Kunjungan (MCU)
   → Persetujuan + tanda tangan
   → Halaman antrean (M-001) ◄─────── Verifikasi data pasien (terisi otomatis)
-     └ kartu Antropometri ◄──realtime── Foto pasien (kamera)
+     └ kartu Antropometri ◄──realtime── Foto pasien (cadangan bila belum ada)
                                        Antropometri & tanda vital (wajib)
                                        Paket MCU + tambahan Treadmill
                                        → Slip antrean + rute stasiun ─────► Anamnesa & Pemeriksaan Fisik
@@ -55,11 +124,11 @@ Tujuan Kunjungan (MCU)
 
 | No | Perubahan | Di mana |
 |---|---|---|
-| 1 | **Foto pasien lewat kamera.** Bisa diambil pasien sendiri (Profil) atau petugas (Pendaftaran Front Office). Foto tampil di halaman pemeriksaan dokter. Foto disimpan di database (tabel `patient_photos`) karena disk Vercel tidak permanen. | `/profil`, `/cms/front-office/pendaftaran` |
+| 1 | **Foto wajah lewat kamera di portal pasien**, sebagai langkah 1 di halaman *Tujuan Kunjungan* sebelum memilih tujuan. Foto diambil ulang setiap kunjungan, dan pilihan tujuan baru terbuka setelah berfoto hari ini. Bila perangkat tidak punya kamera, pasien bisa lanjut tanpa foto lalu foto diambil Front Office. Di Profil foto hanya ditampilkan. Foto tampil di verifikasi Front Office dan halaman pemeriksaan dokter, dan disimpan di database (tabel `patient_photos`) karena disk Vercel tidak permanen. | `/tujuan`, `/cms/front-office/pendaftaran` |
 | 2 | **Verifikasi kunjungan portal terisi otomatis.** Nama, NIK, HP, alamat, dan jabatan diambil dari master pasien dan bisa dikoreksi. Hanya data yang berubah yang dikirim ke backend. | Pendaftaran Front Office |
 | 3 | **Tambahan Treadmill** dengan harga jelas (default Rp500.000). Otomatis dicentang untuk peserta berumur 30 tahun ke atas. Tidak dikenai biaya bila paket sudah berisi treadmill. Harga ikut tampil di slip, total, dan invoice perusahaan. | Pendaftaran, slip, billing |
 | 4 | **Kode paket MCU otomatis** melanjutkan pola kode yang ada (mis. `KMU-012` → `KMU-013`). Kode yang sudah dipakai ditandai dan ditolak saat disimpan. | `/cms/mcu-packages/create` |
-| 5 | **Jenis kunjungan disederhanakan.** Pasien memilih tujuan di halaman *Tujuan Kunjungan*. *Pelayanan Umum* tetap tampil dengan label "Segera hadir", dan sistem saat ini memproses MCU. Pilihan jenis kunjungan di Front Office dihapus. | `/tujuan`, Front Office |
+| 5 | **Jenis kunjungan disederhanakan.** Pasien memilih tujuan di halaman *Tujuan Kunjungan*. *Pelayanan Umum* tetap tampil dengan label "Segera hadir", dan sistem saat ini memproses MCU. Pilihan jenis kunjungan di Front Office dihapus. *(Diperbarui 5 Desember: Pelayanan Umum sudah aktif.)* | `/tujuan`, Front Office |
 | 6 | **Redirect lebih aman.** Lihat [Redirect & fallback](#redirect--fallback). | Seluruh aplikasi |
 | 7 | **Antropometri pindah ke Front Office** dan diisi saat registrasi (tinggi, berat, tensi wajib; lingkar perut, nadi, napas, suhu opsional). Tinggi badan diambil dari MCU sebelumnya bila ada. Peserta rombongan yang belum diukur diberi tombol **Ukur** di menu Antrean. | Pendaftaran, `/cms/front-office/antrian` |
 | 8 | **Pembagian pemeriksaan:** antropometri & tanda vital di Front Office, hasil per stasiun di Monitoring Stasiun, anamnesa & pemeriksaan fisik di dokter Poli MCU. | — |
@@ -114,7 +183,7 @@ Tiga migrasi baru. Jalankan `php artisan migrate` di lokal, dan **jalankan juga 
 
 ### Status pengujian
 
-- 72 test otomatis lulus (`php artisan test`), TypeScript bersih (`npx tsc --noEmit`).
+- 74 test otomatis lulus (`php artisan test`), TypeScript bersih (`npx tsc --noEmit`).
 - Semua halaman per role (Super User, Front Office, Poli MCU, pasien) dibuka tanpa error server maupun error di console browser.
 - Alur lengkap dicoba: kunjungan portal → persetujuan → verifikasi FO → stasiun → resume → sertifikat, billing (invoice & lunas), dan rombongan (unggah CSV & check-in).
 - Pengujian memakai **API tiruan** di lokal. Perlu dicoba sekali dengan akun asli backend (REGISTRATION dan DOCTOR). Fitur kamera perlu dicoba di perangkat yang punya kamera.
@@ -270,6 +339,7 @@ Nilai penting di `.env` (sudah terisi dari `.env.example`):
 | `INERTIA_SSR_ENABLED` | `false` | Server-side rendering tidak dipakai |
 | `TREADMILL_PRICE` | `500000` | Harga tambahan treadmill (opsional, tidak perlu ditulis bila memakai default) |
 | `TREADMILL_MIN_AGE` | `30` | Umur minimal treadmill otomatis dicentang (opsional) |
+| `GENERAL_CONSULTATION_FEE` | `75000` | Tarif konsultasi Pelayanan Umum, dibayar pasien (opsional) |
 
 Setelah mengubah `.env`, jalankan:
 
@@ -297,7 +367,7 @@ Role backend dipetakan ke menu CMS seperti ini:
 |---|---|
 | `SUPER_ADMIN`, `MANAGEMENT` | **Super User** (semua menu) |
 | `REGISTRATION`, `FINANCE` | **Front Office** |
-| `DOCTOR` | **Poli MCU** |
+| `DOCTOR` | **Poli MCU** dan **Poli Umum** |
 
 Hak ubah data tetap dicek ulang oleh backend.
 
@@ -325,9 +395,9 @@ Belum ada akun pasien bawaan. Ada dua cara membuatnya:
 | `/verify-email` | Hasil verifikasi email | – |
 | `/login` | Login pasien | – |
 | `/profil` | Profil pasien + riwayat kunjungan | ✔ |
-| `/tujuan` | Pilih tujuan kunjungan (MCU; Pelayanan Umum segera hadir) | ✔ |
+| `/tujuan` | Foto wajah (kamera), lalu pilih tujuan kunjungan (MCU atau Pelayanan Umum) | ✔ |
 | `/consent?visitId=…` | Persetujuan, tanda tangan, preview | ✔ |
-| `/consent/{mcu\|hiv\|narkoba}` | Baca dokumen persetujuan | ✔ |
+| `/consent/{mcu\|hiv\|narkoba\|umum}` | Baca dokumen persetujuan (`umum` untuk Pelayanan Umum) | ✔ |
 | `/antrian?visitId=…` | Nomor antrean, status kunjungan, antropometri realtime | ✔ |
 
 ### CMS Petugas
@@ -341,14 +411,16 @@ Belum ada akun pasien bawaan. Ada dua cara membuatnya:
 | `/cms/mcu-packages` | Paket MCU, checklist pemeriksaan, riwayat harga |
 | `/cms/examinations` | Master item pemeriksaan |
 | `/cms/front-office` | Beranda Front Office |
-| `/cms/front-office/pendaftaran` | Registrasi & verifikasi peserta MCU, foto, antropometri, paket, treadmill |
-| `/cms/front-office/antrian` | Antrean & routing stasiun, tombol **Ukur** antropometri |
+| `/cms/front-office/pendaftaran` | Registrasi & verifikasi pasien MCU / Pelayanan Umum, foto, antropometri, paket, treadmill, keluhan |
+| `/cms/front-office/antrian` | Antrean & routing stasiun, filter MCU / Umum, tombol **Ukur** antropometri |
 | `/cms/front-office/rombongan` | Rombongan MCU perusahaan (unggah CSV, check-in) |
 | `/cms/front-office/billing` | Billing perusahaan (invoice, tandai lunas) |
 | `/cms/poli-mcu` | Beranda Poli MCU |
 | `/cms/poli-mcu/pemeriksaan` | Anamnesa & pemeriksaan fisik |
 | `/cms/poli-mcu/monitoring` | Monitoring & hasil per stasiun |
 | `/cms/poli-mcu/resume` | Resume & Fit to Work, sertifikat |
+| `/cms/poli-umum` | Beranda & antrean Poli Umum |
+| `/cms/poli-umum/pemeriksaan/{id}` | Pemeriksaan dokter Poli Umum (anamnesis, diagnosis, tindakan, resep) |
 
 Daftar lengkap route bisa dilihat dengan:
 
@@ -426,7 +498,7 @@ npm run build
 
 ## Catatan Penting
 
-- **Kunjungan, persetujuan, antrean, pemeriksaan, dan foto pasien disimpan di database lokal** (SQLite di lokal, PostgreSQL Neon di Vercel). Backend MEIDAC Fase 1 belum menyediakan endpoint untuk data ini. Nomor antrean MCU berurutan per hari (`M-001`, `M-002`, …).
+- **Kunjungan, persetujuan, antrean, pemeriksaan, dan foto pasien disimpan di database lokal** (SQLite di lokal, PostgreSQL Neon di Vercel). Backend MEIDAC Fase 1 belum menyediakan endpoint untuk data ini. Nomor antrean berurutan per hari dan per jenis kunjungan: MCU `M-001`, `M-002`, …; Pelayanan Umum `U-001`, `U-002`, ….
 - **Backend cukup lambat (±2–4 detik per request)** karena diproses di region Vercel `iad1` (Amerika). Untuk mengurangi waktu tunggu, aplikasi ini:
   - menyimpan data master (perusahaan, paket MCU, checklist pemeriksaan) di cache selama 5 menit. Cache otomatis dibuang setiap ada perubahan data.
   - menyimpan profil pasien di session selama 5 menit.

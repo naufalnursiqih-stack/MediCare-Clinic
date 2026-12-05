@@ -3,8 +3,8 @@
 namespace App\Enums;
 
 /**
- * Jenis kunjungan. Klinik saat ini hanya melayani MCU (pilihan jenis kunjungan sudah dihapus);
- * Berobat & Kontrol dipertahankan agar data lama tetap terbaca. Nomor antrean per jenis (M-, U-, K-).
+ * Jenis kunjungan: Medical Check Up dan Pelayanan Umum (Poli Umum) bisa dipilih pasien;
+ * Kontrol dipertahankan agar data lama tetap terbaca. Nomor antrean per jenis (M-, U-, K-).
  */
 enum VisitPurpose: string
 {
@@ -16,7 +16,7 @@ enum VisitPurpose: string
     {
         return match ($this) {
             self::Mcu => 'Medical Check Up',
-            self::General => 'Berobat (Poli Umum)',
+            self::General => 'Pelayanan Umum',
             self::Control => 'Kontrol lanjutan',
         };
     }

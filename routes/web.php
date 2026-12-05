@@ -5,6 +5,7 @@ use App\Http\Controllers\Auth\PatientRegisterController;
 use App\Http\Controllers\Cms;
 use App\Http\Controllers\Cms\FrontOffice;
 use App\Http\Controllers\Cms\PoliMcu;
+use App\Http\Controllers\Cms\PoliUmum;
 use App\Http\Controllers\ConsentController;
 use App\Http\Controllers\PatientProfileController;
 use App\Http\Controllers\QueueController;
@@ -36,16 +37,16 @@ Route::get('/verify-email', [PatientRegisterController::class, 'verifyEmail'])->
 Route::middleware('api.auth:patient')->group(function () {
     Route::get('/profil', [PatientProfileController::class, 'show'])->name('patient.profile');
     Route::patch('/profil', [PatientProfileController::class, 'update']);
-    Route::post('/profil/foto', [PatientProfileController::class, 'updatePhoto'])->name('patient.photo');
 
     // Alur kunjungan: tujuan → persetujuan → antrean
     Route::get('/tujuan', [VisitController::class, 'create'])->name('visit.create');
     Route::post('/tujuan', [VisitController::class, 'store'])->name('visit.store');
+    Route::post('/tujuan/foto', [VisitController::class, 'storePhoto'])->name('visit.photo');
 
     Route::get('/consent', [ConsentController::class, 'index'])->name('consent.index');
     Route::post('/consent', [ConsentController::class, 'store'])->name('consent.store');
     Route::get('/consent/{document}', [ConsentController::class, 'show'])
-        ->whereIn('document', ['mcu', 'hiv', 'narkoba'])
+        ->whereIn('document', ['mcu', 'hiv', 'narkoba', 'umum'])
         ->name('consent.show');
 
     Route::get('/antrian', QueueController::class)->name('queue');
@@ -120,6 +121,15 @@ Route::prefix('cms')->name('cms.')->group(function () {
 
             Route::get('resume/{visit?}', [PoliMcu\ResumeController::class, 'show'])->name('resume');
             Route::post('resume/{visit}', [PoliMcu\ResumeController::class, 'store'])->name('resume.store');
+        });
+
+        /*
+        | Poli Umum: pemeriksaan dokter untuk kunjungan Pelayanan Umum (dokter yang sama dengan Poli MCU).
+        */
+        Route::prefix('poli-umum')->name('poli-umum.')->middleware('staff.role:poli_mcu')->group(function () {
+            Route::get('/', PoliUmum\HomeController::class)->name('home');
+            Route::get('pemeriksaan/{visit}', [PoliUmum\ConsultationController::class, 'show'])->name('consultation');
+            Route::put('pemeriksaan/{visit}', [PoliUmum\ConsultationController::class, 'update'])->name('consultation.update');
         });
 
         /*

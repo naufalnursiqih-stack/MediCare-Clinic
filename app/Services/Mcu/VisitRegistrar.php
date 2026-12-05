@@ -13,10 +13,12 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
 /**
- * Mendaftarkan kunjungan MCU ke antrean klinik (Front Office):
- * nomor antrean, paket MCU + harga kontrak, tambahan treadmill, antropometri, dan rute stasiun.
+ * Mendaftarkan kunjungan ke antrean klinik (Front Office).
  *
- * @phpstan-type VisitData array{mcu_type?: string|null, mcu_package_id?: int|string|null, work_area?: string|null, include_treadmill?: bool|null, measurements?: array<string, mixed>|null, measured_by?: string|null}
+ * - MCU: nomor antrean M-, paket MCU + harga kontrak, tambahan treadmill, antropometri, dan rute stasiun.
+ * - Pelayanan Umum: nomor antrean U-, keluhan, tarif konsultasi, antropometri, lalu diarahkan ke Poli Umum.
+ *
+ * @phpstan-type VisitData array{purpose?: string|null, complaint?: string|null, mcu_type?: string|null, mcu_package_id?: int|string|null, work_area?: string|null, include_treadmill?: bool|null, measurements?: array<string, mixed>|null, measured_by?: string|null}
  */
 class VisitRegistrar
 {
@@ -81,6 +83,12 @@ class VisitRegistrar
      */
     private function complete(PatientVisit $visit, array $data): PatientVisit
     {
+        $purpose = VisitPurpose::tryFrom((string) ($data['purpose'] ?? '')) ?? $visit->purpose ?? VisitPurpose::Mcu;
+
+        if ($purpose === VisitPurpose::General) {
+            return $this->completeGeneral($visit, $data);
+        }
+
         $this->applyPackage($visit, $data);
         $stations = $this->packages->stationsFor((int) $visit->mcu_package_id);
         $this->applyTreadmill($visit, $data['include_treadmill'] ?? null, $stations);
@@ -88,6 +96,38 @@ class VisitRegistrar
         $visit->assignQueueNumber();
         $visit->save();
         $this->createStations($visit, $stations);
+
+        if (! empty($data['measurements'])) {
+            $this->anthropometry->record($visit, $data['measurements'], $data['measured_by'] ?? null);
+        }
+
+        return $visit;
+    }
+
+    /**
+     * Pelayanan Umum: tanpa paket & stasiun MCU, pasien langsung menuju dokter Poli Umum.
+     *
+     * @param  VisitData  $data
+     */
+    private function completeGeneral(PatientVisit $visit, array $data): PatientVisit
+    {
+        $visit->purpose = VisitPurpose::General;
+        $visit->destination_poli = 'Poli Umum';
+        $visit->registered_at = now();
+        $visit->complaint = $data['complaint'] ?? $visit->complaint;
+        $visit->consultation_fee = (string) config('clinic.general_consultation_fee');
+        $visit->fill([
+            'mcu_type' => null,
+            'mcu_package_id' => null,
+            'mcu_package_name' => null,
+            'package_price' => null,
+            'includes_treadmill' => false,
+            'treadmill_price' => null,
+        ]);
+
+        $visit->assignQueueNumber();
+        $visit->save();
+        $visit->stations()->delete();
 
         if (! empty($data['measurements'])) {
             $this->anthropometry->record($visit, $data['measurements'], $data['measured_by'] ?? null);

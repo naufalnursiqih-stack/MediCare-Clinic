@@ -17,4 +17,16 @@ return [
 
     'treadmill_min_age' => (int) env('TREADMILL_MIN_AGE', 30),
 
+    /*
+    |--------------------------------------------------------------------------
+    | Pelayanan Umum
+    |--------------------------------------------------------------------------
+    |
+    | Tarif konsultasi dokter Poli Umum, dibayar langsung oleh pasien
+    | (tidak masuk invoice perusahaan). Dicetak pada slip antrean.
+    |
+    */
+
+    'general_consultation_fee' => (float) env('GENERAL_CONSULTATION_FEE', 75000),
+
 ];

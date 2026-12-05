@@ -4,15 +4,18 @@ namespace App\Http\Controllers;
 
 use App\Enums\VisitPurpose;
 use App\Enums\VisitStatus;
+use App\Models\PatientPhoto;
 use App\Models\PatientVisit;
 use App\Services\Meidac\CurrentPatient;
 use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
 
 /**
- * Kunjungan MCU dari portal pasien. Klinik saat ini hanya melayani MCU,
- * sehingga pasien tidak lagi memilih jenis kunjungan.
+ * Kunjungan dari portal pasien: Medical Check Up (antrean M-) atau Pelayanan Umum (antrean U-).
  */
 class VisitController extends Controller
 {
@@ -30,21 +33,48 @@ class VisitController extends Controller
             return $this->continueVisit($openVisit);
         }
 
-        return Inertia::render('visit/start');
+        return Inertia::render('visit/start', [
+            'photo' => PatientPhoto::urlFor($this->patient->id()),
+            'photoTakenToday' => PatientPhoto::takenTodayFor($this->patient->id()),
+        ]);
     }
 
     /**
-     * Membuat kunjungan MCU untuk pasien yang login, lalu lanjut ke halaman persetujuan.
+     * Foto wajah dari kamera, diambil sebelum pasien memilih tujuan kunjungan.
+     * Disimpan di aplikasi ini (backend MEIDAC belum punya endpoint foto).
+     */
+    public function storePhoto(Request $request): RedirectResponse
+    {
+        $data = $request->validate(['photo' => PatientPhoto::rules()], ['photo.max' => 'Ukuran foto terlalu besar.']);
+
+        PatientPhoto::store($this->patient->id(), $data['photo'], null);
+        Inertia::flash('success', 'Foto berhasil disimpan. Silakan pilih tujuan kunjungan.');
+
+        return to_route('visit.create');
+    }
+
+    /**
+     * Membuat kunjungan sesuai tujuan yang dipilih pasien, lalu lanjut ke halaman persetujuan.
      *
      * Backend MEIDAC Fase 1 belum punya endpoint kunjungan, sehingga kunjungan
      * disimpan di database aplikasi ini (tabel `patient_visits`).
      */
-    public function store(): RedirectResponse
+    public function store(Request $request): RedirectResponse
     {
-        $visit = $this->openVisitToday() ?? PatientVisit::create([
+        $data = $request->validate([
+            'purpose' => ['sometimes', Rule::in([VisitPurpose::Mcu->value, VisitPurpose::General->value])],
+        ], ['purpose.in' => 'Tujuan kunjungan tidak tersedia.']);
+        $openVisit = $this->openVisitToday();
+
+        // Foto wajah wajib diambil dulu, kecuali perangkat pasien tidak punya kamera (foto lalu diambil Front Office).
+        if ($openVisit === null && ! $request->boolean('skip_photo') && ! PatientPhoto::takenTodayFor($this->patient->id())) {
+            throw ValidationException::withMessages(['photo' => 'Ambil foto wajah terlebih dahulu sebelum memilih tujuan kunjungan.']);
+        }
+
+        $visit = $openVisit ?? PatientVisit::create([
             ...$this->patient->visitSnapshot(),
             'source' => PatientVisit::SOURCE_PORTAL,
-            'purpose' => VisitPurpose::Mcu,
+            'purpose' => VisitPurpose::from($data['purpose'] ?? VisitPurpose::Mcu->value),
             'status' => VisitStatus::WaitingConsent,
             'visit_date' => today(),
         ]);

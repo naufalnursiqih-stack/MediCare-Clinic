@@ -31,12 +31,13 @@ class ConsentController extends Controller
         return Inertia::render('consent/index', [
             'visitId' => $visit->id,
             'purpose' => $visit->purpose,
+            'documents' => VisitConsent::documentsFor($visit->purpose),
             'patient' => $this->patient->profile(),
         ]);
     }
 
     /**
-     * Halaman baca dokumen persetujuan (mcu, hiv, narkoba).
+     * Halaman baca dokumen persetujuan (mcu, hiv, narkoba, umum).
      */
     public function show(Request $request, string $document): Response
     {
@@ -60,12 +61,13 @@ class ConsentController extends Controller
             return to_route('queue', ['visitId' => $visit->id]);
         }
 
-        $decisionRules = collect(VisitConsent::DOCUMENTS)
+        $documents = VisitConsent::documentsFor($visit->purpose);
+        $decisionRules = collect($documents)
             ->mapWithKeys(fn (string $document) => ["decisions.{$document}" => ['required', Rule::in(VisitConsent::DECISIONS)]])
             ->all();
 
         $data = $request->validate([
-            'decisions' => ['required', 'array:'.implode(',', VisitConsent::DOCUMENTS)],
+            'decisions' => ['required', 'array:'.implode(',', $documents)],
             ...$decisionRules,
             'signature' => ['required', 'string', 'starts_with:data:image/png;base64,', 'max:2000000'],
         ], [

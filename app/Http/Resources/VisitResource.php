@@ -49,12 +49,18 @@ class VisitResource extends JsonResource
             'packagePrice' => $this->package_price !== null ? (float) $this->package_price : null,
             'includesTreadmill' => $this->includes_treadmill,
             'treadmillPrice' => $this->treadmill_price !== null ? (float) $this->treadmill_price : null,
+            'consultationFee' => $this->consultation_fee !== null ? (float) $this->consultation_fee : null,
             'totalPrice' => $this->totalPrice(),
             'hasMeasurements' => $this->whenLoaded('examination', fn () => (bool) $this->examination?->hasMeasurements()),
             'destinationPoli' => $this->destination_poli,
             'complaint' => $this->complaint,
             'progress' => $this->whenLoaded('stations', fn () => $this->progress()),
             'stations' => VisitStationResource::collection($this->whenLoaded('stations')),
+            'consultation' => $this->whenLoaded('consultation', fn () => $this->consultation ? [
+                'diagnosis' => $this->consultation->diagnosis,
+                'examinedBy' => $this->consultation->examined_by,
+                'examinedAt' => $this->consultation->examined_at?->toIso8601String(),
+            ] : null),
             'fitToWork' => $this->whenLoaded('fitToWork', fn () => $this->fitToWork ? [
                 'decision' => $this->fitToWork->decision->value,
                 'decisionLabel' => $this->fitToWork->decision->label(),

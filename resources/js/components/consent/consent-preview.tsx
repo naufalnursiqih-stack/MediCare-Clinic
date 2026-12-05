@@ -4,7 +4,6 @@ import { useState } from 'react';
 
 import ConsentLetter from '@/components/consent/consent-letter';
 import PortalFooter from '@/components/portal-footer';
-import { consentDocuments } from '@/data/consent-documents';
 import { cn, formatLongDate, localDate } from '@/lib/utils';
 import type { ConsentDecision, ConsentDocumentContent, ConsentDocumentKey, PatientData } from '@/types';
 import type { Patient } from '@/types/api';
@@ -13,12 +12,14 @@ type ConsentPreviewProps = {
     visitId: string;
     /** Profil pasien dari GET /api/v1/patients/me, dicetak pada surat persetujuan. */
     patient: Patient;
+    /** Dokumen persetujuan untuk jenis kunjungan ini. */
+    documents: ConsentDocumentContent[];
     signature: string;
-    decisions: Record<ConsentDocumentKey, ConsentDecision | null>;
+    decisions: Partial<Record<ConsentDocumentKey, ConsentDecision | null>>;
     onBack: () => void;
 };
 
-function decisionLabel(decision: ConsentDecision | null): string {
+function decisionLabel(decision: ConsentDecision | null | undefined): string {
     if (decision === 'AGREE') return 'Setuju';
     if (decision === 'DISAGREE') return 'Tidak Setuju';
     return 'Belum dipilih';
@@ -48,10 +49,10 @@ function letterParagraphs(document: ConsentDocumentContent): string[] {
 }
 
 /** Halaman preview: ringkasan keputusan dan surat-surat yang disetujui. */
-export default function ConsentPreview({ visitId, patient, signature, decisions, onBack }: ConsentPreviewProps) {
+export default function ConsentPreview({ visitId, patient, documents, signature, decisions, onBack }: ConsentPreviewProps) {
     const [isSubmitting, setIsSubmitting] = useState(false);
-    const approvedDocuments = consentDocuments.filter((document) => decisions[document.key] === 'AGREE');
-    const hasDeclined = Object.values(decisions).includes('DISAGREE');
+    const approvedDocuments = documents.filter((document) => decisions[document.key] === 'AGREE');
+    const hasDeclined = documents.some((document) => decisions[document.key] === 'DISAGREE');
     const letterPatient = toLetterPatient(patient);
     const today = formatLongDate(localDate());
 
@@ -59,7 +60,7 @@ export default function ConsentPreview({ visitId, patient, signature, decisions,
     function confirmAndContinue() {
         router.post(
             '/consent',
-            { visitId, decisions, signature },
+            { visitId, decisions: Object.fromEntries(documents.map((document) => [document.key, decisions[document.key]])), signature },
             {
                 onStart: () => setIsSubmitting(true),
                 onFinish: () => setIsSubmitting(false),
@@ -97,7 +98,7 @@ export default function ConsentPreview({ visitId, patient, signature, decisions,
                     </div>
 
                     <div className="space-y-3">
-                        {consentDocuments.map((document) => {
+                        {documents.map((document) => {
                             const decision = decisions[document.key];
 
                             return (

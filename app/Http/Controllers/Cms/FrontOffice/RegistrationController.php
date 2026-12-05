@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Cms\FrontOffice;
 
 use App\Enums\McuType;
+use App\Enums\VisitPurpose;
 use App\Enums\VisitStatus;
 use App\Http\Controllers\Cms\CmsController;
 use App\Http\Resources\VisitResource;
@@ -21,10 +22,11 @@ use Inertia\Inertia;
 use Inertia\Response;
 
 /**
- * Pendaftaran peserta MCU (sub-role "Registrasi Peserta MCU" & "Penentuan Paket MCU").
+ * Pendaftaran pasien (sub-role "Registrasi Peserta MCU" & "Penentuan Paket MCU").
  *
  * Satu layar: cari pasien di master pasien backend → data pasien terisi otomatis →
- * antropometri & paket → stasiun disiapkan otomatis → cetak slip antrean.
+ * pilih jenis kunjungan → antropometri & paket (MCU) atau keluhan (Pelayanan Umum) →
+ * cetak slip antrean.
  */
 class RegistrationController extends CmsController
 {
@@ -75,11 +77,12 @@ class RegistrationController extends CmsController
                 'suggested' => VisitRegistrar::suggestsTreadmill($snapshot['birth_date'] ?? null),
             ],
             'mcuTypes' => collect(McuType::cases())->map(fn (McuType $type) => ['value' => $type->value, 'label' => $type->label()]),
+            'consultationFee' => (float) config('clinic.general_consultation_fee'),
         ]);
     }
 
     /**
-     * Daftarkan kunjungan MCU baru untuk pasien yang dipilih dari master pasien.
+     * Daftarkan kunjungan baru (MCU / Pelayanan Umum) untuk pasien yang dipilih dari master pasien.
      */
     public function store(Request $request, ApiSession $session): RedirectResponse
     {
@@ -101,6 +104,8 @@ class RegistrationController extends CmsController
      */
     public function verify(Request $request, PatientVisit $visit, ApiSession $session): RedirectResponse
     {
+        // Jenis kunjungan mengikuti pilihan pasien di portal (nomor antrean M-/U- sudah diambil saat persetujuan).
+        $request->merge(['purpose' => $visit->purpose->value]);
         $data = [...$this->validated($request), 'patient_id' => $visit->patient_id ?? $request->integer('patient_id')];
         $visit->fill(PatientSnapshot::fromApi($this->syncPatient($data)));
 
@@ -145,27 +150,36 @@ class RegistrationController extends CmsController
      */
     private function validated(Request $request): array
     {
+        $isMcu = $request->input('purpose', VisitPurpose::Mcu->value) === VisitPurpose::Mcu->value;
+
         $data = $request->validate([
+            'purpose' => ['sometimes', Rule::in([VisitPurpose::Mcu->value, VisitPurpose::General->value])],
             'patient_id' => ['required', 'integer'],
             'fullName' => ['required', 'string', 'min:3', 'max:255'],
             'nik' => ['required', 'digits:16'],
             'phone' => ['required', 'string', 'max:30'],
             'address' => ['required', 'string', 'max:500'],
             'position' => ['nullable', 'string', 'max:255'],
-            'mcu_type' => ['required', Rule::enum(McuType::class)],
-            'mcu_package_id' => ['required', 'integer'],
-            'work_area' => ['required', Rule::in(['SURFACE', 'UNDERGROUND'])],
-            'include_treadmill' => ['required', 'boolean'],
+            ...($isMcu ? [
+                'mcu_type' => ['required', Rule::enum(McuType::class)],
+                'mcu_package_id' => ['required', 'integer'],
+                'work_area' => ['required', Rule::in(['SURFACE', 'UNDERGROUND'])],
+                'include_treadmill' => ['required', 'boolean'],
+            ] : [
+                'complaint' => ['required', 'string', 'min:3', 'max:1000'],
+            ]),
             ...Anthropometry::rules(),
         ], [
             'mcu_package_id.required' => 'Pilih paket MCU.',
+            'complaint.required' => 'Isi keluhan utama pasien.',
             'nik.digits' => 'NIK harus 16 digit angka.',
             ...Anthropometry::messages(),
         ]);
 
         return [
             ...$data,
-            'include_treadmill' => (bool) $data['include_treadmill'],
+            'purpose' => $isMcu ? VisitPurpose::Mcu->value : VisitPurpose::General->value,
+            'include_treadmill' => $isMcu ? (bool) $data['include_treadmill'] : false,
             'measurements' => array_intersect_key($data, array_flip(Anthropometry::FIELDS)),
         ];
     }

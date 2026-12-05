@@ -22,7 +22,7 @@ class AnthropometryController extends Controller
 
     public function edit(PatientVisit $visit): Response
     {
-        abort_unless($visit->isMcu(), 404);
+        abort_unless($visit->isMcu() || $visit->isGeneral(), 404);
         $visit->load('examination');
 
         return Inertia::render('cms/front-office/anthropometry', [
@@ -33,7 +33,7 @@ class AnthropometryController extends Controller
 
     public function update(Request $request, PatientVisit $visit, ApiSession $session): RedirectResponse
     {
-        abort_unless($visit->isMcu(), 404);
+        abort_unless($visit->isMcu() || $visit->isGeneral(), 404);
 
         $data = $request->validate(Anthropometry::rules(), Anthropometry::messages());
         $this->anthropometry->record($visit, $data, $session->name('cms'));

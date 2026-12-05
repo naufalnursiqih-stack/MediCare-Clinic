@@ -11,16 +11,24 @@ import { durationSince, formatTime } from '@/lib/clinic';
 import { cn, formatCurrency } from '@/lib/utils';
 import type { Visit } from '@/types/clinic';
 
+type PurposeFilter = 'ALL' | 'MCU' | 'GENERAL';
+
 type QueueProps = {
     date: string;
+    /** Filter jenis kunjungan dari server (null = semua). */
+    purpose: 'MCU' | 'GENERAL' | null;
+    purposeCounts: Record<PurposeFilter, number>;
     visits: Visit[];
     stationLoad: { code: string; short: string; label: string; waiting: number; inProgress: number; done: number }[];
 };
 
 type StatusFilter = 'ACTIVE' | 'WAITING' | 'IN_PROGRESS' | 'DONE' | 'ALL';
 
-/** Antrean & routing: posisi setiap peserta di stasiun pemeriksaan, status antropometri, dan cetak ulang slip. */
-export default function Queue({ date, visits, stationLoad }: QueueProps) {
+/**
+ * Antrean & routing: posisi setiap peserta di stasiun pemeriksaan, status antropometri, dan cetak ulang slip.
+ * Bisa disaring per jenis kunjungan: MCU (stasiun) atau Pelayanan Umum (Poli Umum).
+ */
+export default function Queue({ date, purpose, purposeCounts, visits, stationLoad }: QueueProps) {
     const [status, setStatus] = useState<StatusFilter>('ACTIVE');
     const [keyword, setKeyword] = useState('');
 
@@ -43,7 +51,7 @@ export default function Queue({ date, visits, stationLoad }: QueueProps) {
                     <input
                         type="date"
                         value={date}
-                        onChange={(event) => router.get('/cms/front-office/antrian', { date: event.target.value }, { preserveState: true })}
+                        onChange={(event) => router.get('/cms/front-office/antrian', { date: event.target.value, ...(purpose ? { purpose } : {}) }, { preserveState: true })}
                         className={inputClass(undefined, 'w-44')}
                     />
                     <Link href="/cms/front-office/pendaftaran" className={buttonClass.primary}>
@@ -70,6 +78,16 @@ export default function Queue({ date, visits, stationLoad }: QueueProps) {
 
             <Panel>
                 <div className="mb-4 flex flex-col gap-3 lg:flex-row lg:items-center">
+                    <Segmented<PurposeFilter>
+                        value={purpose ?? 'ALL'}
+                        onChange={(value) => router.get('/cms/front-office/antrian', { date, ...(value === 'ALL' ? {} : { purpose: value }) }, { preserveState: true, preserveScroll: true })}
+                        size="sm"
+                        options={[
+                            { value: 'ALL', label: `Semua (${purposeCounts.ALL})` },
+                            { value: 'MCU', label: `MCU (${purposeCounts.MCU})` },
+                            { value: 'GENERAL', label: `Umum (${purposeCounts.GENERAL})` },
+                        ]}
+                    />
                     <Segmented
                         value={status}
                         onChange={setStatus}
@@ -97,8 +115,8 @@ export default function Queue({ date, visits, stationLoad }: QueueProps) {
                                 <tr className="border-b border-line text-xs tracking-wide text-slate-500 uppercase">
                                     <th className="px-3 py-3">No.</th>
                                     <th className="px-3 py-3">Pasien</th>
-                                    <th className="px-3 py-3">Paket</th>
-                                    <th className="px-3 py-3">Progres stasiun</th>
+                                    <th className="px-3 py-3">Layanan</th>
+                                    <th className="px-3 py-3">Progres</th>
                                     <th className="px-3 py-3">Datang</th>
                                     <th className="px-3 py-3">Status</th>
                                     <th className="px-3 py-3" />
@@ -108,7 +126,7 @@ export default function Queue({ date, visits, stationLoad }: QueueProps) {
                                 {rows.map((visit) => (
                                     <tr key={visit.id} className="align-top hover:bg-slate-50/60">
                                         <td className="px-3 py-3">
-                                            <QueueNumber value={visit.queueNumber} />
+                                            <QueueNumber value={visit.queueNumber} purpose={visit.purpose} />
                                         </td>
                                         <td className="px-3 py-3">
                                             <p className="font-semibold text-navy">{visit.patient.name}</p>
@@ -118,14 +136,31 @@ export default function Queue({ date, visits, stationLoad }: QueueProps) {
                                             </p>
                                         </td>
                                         <td className="px-3 py-3">
-                                            <p className="font-medium text-navy">{visit.packageName ?? '-'}</p>
-                                            <p className="text-xs text-slate-500">
-                                                MCU {visit.mcuTypeLabel}
-                                                {visit.includesTreadmill && ` · + Treadmill${visit.treadmillPrice ? ` (${formatCurrency(visit.treadmillPrice)})` : ''}`}
-                                            </p>
+                                            {visit.purpose === 'MCU' ? (
+                                                <>
+                                                    <p className="font-medium text-navy">{visit.packageName ?? '-'}</p>
+                                                    <p className="text-xs text-slate-500">
+                                                        MCU {visit.mcuTypeLabel}
+                                                        {visit.includesTreadmill && ` · + Treadmill${visit.treadmillPrice ? ` (${formatCurrency(visit.treadmillPrice)})` : ''}`}
+                                                    </p>
+                                                </>
+                                            ) : (
+                                                <>
+                                                    <p className="font-medium text-navy">{visit.purposeLabel}</p>
+                                                    <p className="max-w-56 truncate text-xs text-slate-500" title={visit.complaint ?? undefined}>
+                                                        {visit.complaint ?? '-'}
+                                                        {visit.consultationFee !== null && ` · ${formatCurrency(visit.consultationFee)}`}
+                                                    </p>
+                                                </>
+                                            )}
                                         </td>
                                         <td className="px-3 py-3">
-                                            {visit.stations && visit.stations.length > 0 ? (
+                                            {visit.purpose !== 'MCU' ? (
+                                                <p className="text-xs text-slate-600">
+                                                    {visit.destinationPoli ?? 'Poli Umum'}
+                                                    {visit.consultation && <span className="block text-slate-500">Dx: {visit.consultation.diagnosis}</span>}
+                                                </p>
+                                            ) : visit.stations && visit.stations.length > 0 ? (
                                                 <>
                                                     <StationChips stations={visit.stations} />
                                                     <ProgressBar value={visit.progress ?? 0} className="mt-2 max-w-56" />

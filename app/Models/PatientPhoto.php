@@ -38,6 +38,14 @@ class PatientPhoto extends Model
     }
 
     /**
+     * Apakah pasien sudah berfoto hari ini (foto diambil ulang setiap kunjungan).
+     */
+    public static function takenTodayFor(?int $patientId): bool
+    {
+        return $patientId !== null && self::query()->where('patient_id', $patientId)->whereDate('updated_at', today())->exists();
+    }
+
+    /**
      * Simpan (atau ganti) foto pasien.
      */
     public static function store(int $patientId, string $photo, ?string $takenBy): self

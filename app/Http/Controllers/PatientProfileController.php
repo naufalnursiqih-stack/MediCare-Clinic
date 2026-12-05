@@ -75,17 +75,4 @@ class PatientProfileController extends Controller
 
         return to_route('patient.profile');
     }
-
-    /**
-     * Foto wajah dari kamera, disimpan di aplikasi ini (backend MEIDAC belum punya endpoint foto).
-     */
-    public function updatePhoto(Request $request): RedirectResponse
-    {
-        $data = $request->validate(['photo' => PatientPhoto::rules()], ['photo.max' => 'Ukuran foto terlalu besar.']);
-
-        PatientPhoto::store($this->patient->id(), $data['photo'], null);
-        Inertia::flash('success', 'Foto berhasil disimpan.');
-
-        return to_route('patient.profile');
-    }
 }

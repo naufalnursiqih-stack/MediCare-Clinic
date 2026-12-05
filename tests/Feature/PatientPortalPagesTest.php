@@ -21,6 +21,8 @@ class PatientPortalPagesTest extends TestCase
 
     private const SIGNATURE = 'data:image/png;base64,iVBORw0KGgo=';
 
+    private const PHOTO = 'data:image/jpeg;base64,/9j/4AAQSkZJRg==';
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -155,11 +157,38 @@ class PatientPortalPagesTest extends TestCase
         $this->get('/antrian?visitId=x')->assertRedirect('/login');
     }
 
-    public function test_starting_a_visit_creates_an_mcu_visit_without_choosing_a_purpose(): void
+    public function test_starting_a_visit_requires_a_photo_taken_today(): void
     {
         $this->fakePatientProfile();
 
-        $this->withPatientSession()->get('/tujuan')->assertOk()->assertInertia(fn (Assert $page) => $page->component('visit/start'));
+        $this->withPatientSession()
+            ->get('/tujuan')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page->component('visit/start')->where('photo', null)->where('photoTakenToday', false));
+
+        $this->withPatientSession()->post('/tujuan')->assertSessionHasErrors('photo');
+        $this->assertSame(0, PatientVisit::count());
+
+        PatientPhoto::store(7, self::PHOTO, null);
+        $this->travel(1)->day();
+
+        $this->withPatientSession()->get('/tujuan')->assertInertia(fn (Assert $page) => $page->where('photo', self::PHOTO)->where('photoTakenToday', false));
+        $this->withPatientSession()->post('/tujuan')->assertSessionHasErrors('photo');
+    }
+
+    public function test_patient_without_camera_can_start_a_visit_without_photo(): void
+    {
+        $this->fakePatientProfile();
+
+        $this->withPatientSession()->post('/tujuan', ['skip_photo' => true])->assertRedirect('/consent?visitId='.PatientVisit::sole()->id);
+    }
+
+    public function test_starting_a_visit_creates_an_mcu_visit_after_taking_a_photo(): void
+    {
+        $this->fakePatientProfile();
+        PatientPhoto::store(7, self::PHOTO, null);
+
+        $this->withPatientSession()->get('/tujuan')->assertInertia(fn (Assert $page) => $page->where('photoTakenToday', true));
 
         $response = $this->withPatientSession()->post('/tujuan');
 
@@ -182,17 +211,19 @@ class PatientPortalPagesTest extends TestCase
         $this->withPatientSession()->get('/tujuan')->assertRedirect('/antrian?visitId='.$waitingConsent->id);
     }
 
-    public function test_patient_saves_camera_photo(): void
+    public function test_patient_takes_camera_photo_before_choosing_visit_purpose(): void
     {
         $this->fakePatientProfile();
 
-        $this->withPatientSession()->post('/profil/foto', ['photo' => 'not-an-image'])->assertSessionHasErrors('photo');
+        $this->withPatientSession()->post('/tujuan/foto', ['photo' => 'not-an-image'])->assertSessionHasErrors('photo');
 
         $this->withPatientSession()
-            ->post('/profil/foto', ['photo' => 'data:image/jpeg;base64,/9j/4AAQSkZJRg=='])
-            ->assertRedirect('/profil');
+            ->post('/tujuan/foto', ['photo' => self::PHOTO])
+            ->assertRedirect('/tujuan');
 
-        $this->assertSame('data:image/jpeg;base64,/9j/4AAQSkZJRg==', PatientPhoto::urlFor(7));
+        $this->assertSame(self::PHOTO, PatientPhoto::urlFor(7));
+        $this->assertTrue(PatientPhoto::takenTodayFor(7));
+        $this->withPatientSession()->post('/profil/foto', ['photo' => self::PHOTO])->assertNotFound();
     }
 
     public function test_consent_page_shows_patient_profile_for_the_letter(): void

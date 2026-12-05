@@ -10,7 +10,7 @@ import FormField from '@/components/form/form-field';
 import { inputClass } from '@/components/form/input-styles';
 import CmsLayout from '@/layouts/cms-layout';
 import { buttonClass } from '@/lib/cms';
-import { genderLabel } from '@/lib/clinic';
+import { genderLabel, purposeShort } from '@/lib/clinic';
 import { cn, formatCurrency, formatLongDate } from '@/lib/utils';
 import type { Patient } from '@/types/api';
 import type { Measurements, Option, PackageOption, Visit, WorkArea } from '@/types/clinic';
@@ -26,17 +26,20 @@ type RegistrationProps = {
     measurements: (Measurements & { heightFromPrevious: boolean }) | null;
     treadmill: { price: number; minAge: number; suggested: boolean };
     mcuTypes: Option[];
+    /** Tarif konsultasi Pelayanan Umum (dibayar pasien). */
+    consultationFee: number;
 };
 
 /**
- * Pendaftaran peserta MCU: cari pasien → data pasien terisi otomatis → antropometri & paket → slip antrean.
+ * Pendaftaran pasien: cari pasien → data pasien terisi otomatis → jenis kunjungan →
+ * antropometri & paket (MCU) atau keluhan (Pelayanan Umum) → slip antrean.
  * Pasien yang sudah mengisi persetujuan dari portal cukup diverifikasi.
  */
-export default function Registration({ search, searchResults, portalVisits, portalVisit, patient, photo, packageOptions, measurements, treadmill, mcuTypes }: RegistrationProps) {
+export default function Registration({ search, searchResults, portalVisits, portalVisit, patient, photo, packageOptions, measurements, treadmill, mcuTypes, consultationFee }: RegistrationProps) {
     return (
         <CmsLayout
             title="Pendaftaran Pasien"
-            description="Data pasien terisi otomatis dari master pasien. Paket MCU, harga kontrak, dan stasiun pemeriksaan disiapkan otomatis."
+            description="Data pasien terisi otomatis dari master pasien. MCU: paket, harga kontrak, dan stasiun disiapkan otomatis. Pelayanan Umum: pasien diarahkan ke Poli Umum."
             actions={
                 <Link href="/cms/patients/create" className={buttonClass.secondary}>
                     <UserPlus size={16} />
@@ -60,6 +63,7 @@ export default function Registration({ search, searchResults, portalVisits, port
                         measurements={measurements}
                         treadmill={treadmill}
                         mcuTypes={mcuTypes}
+                        consultationFee={consultationFee}
                     />
                 ) : (
                     <Panel>
@@ -152,7 +156,7 @@ function PortalVisits({ visits, selectedId }: { visits: Visit[]; selectedId: str
 
     return (
         <Panel title={`Dari portal pasien hari ini (${visits.length})`}>
-            <p className="-mt-2 mb-3 text-xs text-slate-500">Sudah mengisi persetujuan & tanda tangan. Pilih untuk verifikasi data, antropometri, dan paket.</p>
+            <p className="-mt-2 mb-3 text-xs text-slate-500">Sudah mengisi persetujuan & tanda tangan. Pilih untuk verifikasi data, antropometri, dan paket (MCU) atau keluhan (Pelayanan Umum).</p>
             <ul className="divide-y divide-slate-100">
                 {visits.map((visit) => (
                     <li key={visit.id}>
@@ -162,8 +166,9 @@ function PortalVisits({ visits, selectedId }: { visits: Visit[]; selectedId: str
                             className={cn('flex items-center gap-3 rounded-lg px-2 py-3 text-sm transition hover:bg-surface', selectedId === visit.id && 'bg-primary-soft')}
                         >
                             <Smartphone size={16} className="text-accent-dark" />
-                            <QueueNumber value={visit.queueNumber} />
+                            <QueueNumber value={visit.queueNumber} purpose={visit.purpose} />
                             <span className="min-w-0 flex-1 font-semibold text-navy">{visit.patient.name}</span>
+                            <span className="rounded-full bg-surface px-2 py-0.5 text-[11px] font-semibold text-slate-500">{purposeShort[visit.purpose]}</span>
                             <ChevronRight size={16} className="text-slate-400" />
                         </Link>
                     </li>
@@ -195,6 +200,9 @@ function PatientPhotoPanel({ patientId, photo }: { patientId: number; photo: str
 
     return (
         <Panel title="Foto pasien">
+            <p className="mb-3 text-xs text-slate-500">
+                {photo ? 'Diambil pasien di portal saat membuat kunjungan. Ganti bila wajah tidak sesuai.' : 'Pasien belum berfoto di portal (walk-in / tanpa kamera). Ambil foto di sini.'}
+            </p>
             <CameraCapture photo={photo} onSave={save} saving={saving} error={error} />
         </Panel>
     );
@@ -207,13 +215,19 @@ type VisitFormProps = {
     measurements: NonNullable<RegistrationProps['measurements']>;
     treadmill: RegistrationProps['treadmill'];
     mcuTypes: Option[];
+    consultationFee: number;
 };
 
-function VisitForm({ patient, portalVisit, packageOptions, measurements, treadmill, mcuTypes }: VisitFormProps) {
+type RegistrablePurpose = 'MCU' | 'GENERAL';
+
+function VisitForm({ patient, portalVisit, packageOptions, measurements, treadmill, mcuTypes, consultationFee }: VisitFormProps) {
     const options = packageOptions?.options ?? [];
     const { heightFromPrevious, ...initialMeasurements } = measurements;
 
     const form = useForm({
+        // Kunjungan portal mengikuti pilihan pasien; walk-in dipilih petugas.
+        purpose: (portalVisit?.purpose === 'GENERAL' ? 'GENERAL' : 'MCU') as RegistrablePurpose,
+        complaint: portalVisit?.complaint ?? '',
         patient_id: patient.id,
         // Data pasien terisi otomatis dari master pasien; koreksi dikirim ke backend saat disimpan.
         fullName: patient.fullName ?? '',
@@ -230,7 +244,8 @@ function VisitForm({ patient, portalVisit, packageOptions, measurements, treadmi
 
     const selected = options.find((option) => String(option.id) === form.data.mcu_package_id);
     const companyName = patient.currentEmployment?.companyName;
-    const total = (selected?.price ?? 0) + (form.data.include_treadmill ? treadmill.price : 0);
+    const isMcu = form.data.purpose === 'MCU';
+    const total = isMcu ? (selected?.price ?? 0) + (form.data.include_treadmill ? treadmill.price : 0) : consultationFee;
 
     function handleSubmit(event: FormEvent<HTMLFormElement>) {
         event.preventDefault();
@@ -286,6 +301,49 @@ function VisitForm({ patient, portalVisit, packageOptions, measurements, treadmi
                 />
             </Panel>
 
+            <Panel title="Jenis kunjungan">
+                {portalVisit ? (
+                    <p className="text-sm text-slate-600">
+                        Dipilih pasien di portal: <span className="font-semibold text-navy">{portalVisit.purposeLabel}</span>
+                    </p>
+                ) : (
+                    <FormField id="purpose" label="Tujuan kunjungan" error={form.errors.purpose}>
+                        <Segmented
+                            value={form.data.purpose}
+                            options={[
+                                { value: 'MCU', label: 'Medical Check Up' },
+                                { value: 'GENERAL', label: 'Pelayanan Umum' },
+                            ]}
+                            onChange={(value) => form.setData('purpose', value)}
+                        />
+                    </FormField>
+                )}
+
+                {!isMcu && (
+                    <div className="mt-4">
+                        <FormField
+                            id="complaint"
+                            label={
+                                <>
+                                    Keluhan utama
+                                    <RequirementTag optional={false} />
+                                </>
+                            }
+                            error={form.errors.complaint}
+                        >
+                            <textarea
+                                id="complaint"
+                                rows={3}
+                                value={form.data.complaint}
+                                onChange={(event) => form.setData('complaint', event.target.value)}
+                                placeholder="Contoh: demam dan batuk sejak 3 hari"
+                                className={inputClass(form.errors.complaint)}
+                            />
+                        </FormField>
+                    </div>
+                )}
+            </Panel>
+
             <Panel title="Antropometri & tanda vital">
                 <AnthropometryFields
                     data={form.data}
@@ -296,80 +354,91 @@ function VisitForm({ patient, portalVisit, packageOptions, measurements, treadmi
                 />
             </Panel>
 
-            <Panel title="Paket MCU">
-                <div className="space-y-5">
-                    <div className="grid gap-5 sm:grid-cols-2">
-                        <FormField id="mcu_type" label="Jenis MCU" error={form.errors.mcu_type}>
-                            <select id="mcu_type" value={form.data.mcu_type} onChange={(event) => form.setData('mcu_type', event.target.value)} className={inputClass(form.errors.mcu_type)}>
-                                {mcuTypes.map((type) => (
-                                    <option key={type.value} value={type.value}>
-                                        {type.label}
-                                    </option>
-                                ))}
-                            </select>
+            {isMcu && (
+                <Panel title="Paket MCU">
+                    <div className="space-y-5">
+                        <div className="grid gap-5 sm:grid-cols-2">
+                            <FormField id="mcu_type" label="Jenis MCU" error={form.errors.mcu_type}>
+                                <select id="mcu_type" value={form.data.mcu_type} onChange={(event) => form.setData('mcu_type', event.target.value)} className={inputClass(form.errors.mcu_type)}>
+                                    {mcuTypes.map((type) => (
+                                        <option key={type.value} value={type.value}>
+                                            {type.label}
+                                        </option>
+                                    ))}
+                                </select>
+                            </FormField>
+
+                            <FormField id="mcu_package_id" label="Paket MCU" error={form.errors.mcu_package_id}>
+                                <select id="mcu_package_id" value={form.data.mcu_package_id} onChange={(event) => form.setData('mcu_package_id', event.target.value)} className={inputClass(form.errors.mcu_package_id)}>
+                                    {options.length === 0 && <option value="">Belum ada paket aktif</option>}
+                                    {options.map((option) => (
+                                        <option key={option.id} value={option.id}>
+                                            {option.name}
+                                        </option>
+                                    ))}
+                                </select>
+                                <p className="text-xs text-slate-500">
+                                    {packageOptions?.contracted ? `Sesuai kontrak ${companyName}` : 'Perusahaan belum punya kontrak — paket umum'} · {genderLabel(patient.gender)}
+                                </p>
+                            </FormField>
+                        </div>
+
+                        <FormField id="work_area" label="Area kerja" error={form.errors.work_area}>
+                            <Segmented
+                                value={form.data.work_area}
+                                options={[
+                                    { value: 'SURFACE', label: 'Surface' },
+                                    { value: 'UNDERGROUND', label: 'Underground' },
+                                ]}
+                                onChange={(value) => form.setData('work_area', value)}
+                            />
                         </FormField>
 
-                        <FormField id="mcu_package_id" label="Paket MCU" error={form.errors.mcu_package_id}>
-                            <select id="mcu_package_id" value={form.data.mcu_package_id} onChange={(event) => form.setData('mcu_package_id', event.target.value)} className={inputClass(form.errors.mcu_package_id)}>
-                                {options.length === 0 && <option value="">Belum ada paket aktif</option>}
-                                {options.map((option) => (
-                                    <option key={option.id} value={option.id}>
-                                        {option.name}
-                                    </option>
-                                ))}
-                            </select>
-                            <p className="text-xs text-slate-500">
-                                {packageOptions?.contracted ? `Sesuai kontrak ${companyName}` : 'Perusahaan belum punya kontrak — paket umum'} · {genderLabel(patient.gender)}
-                            </p>
-                        </FormField>
+                        <label className={cn('flex cursor-pointer items-start gap-3 rounded-xl border p-4 transition', form.data.include_treadmill ? 'border-primary bg-primary-soft' : 'border-line')}>
+                            <input type="checkbox" checked={form.data.include_treadmill} onChange={(event) => form.setData('include_treadmill', event.target.checked)} className="mt-0.5 h-4 w-4 accent-primary" />
+                            <span className="flex-1 text-sm">
+                                <span className="flex flex-wrap items-center justify-between gap-2 font-semibold text-navy">
+                                    Tambahan Treadmill
+                                    <span>{formatCurrency(treadmill.price)}</span>
+                                </span>
+                                <span className="mt-0.5 block text-xs text-slate-500">
+                                    {treadmill.suggested ? `Otomatis dicentang: umur ${treadmill.minAge} tahun ke atas.` : `Disarankan untuk umur ${treadmill.minAge} tahun ke atas.`} Tidak dikenai biaya bila paket sudah berisi treadmill.
+                                </span>
+                            </span>
+                        </label>
                     </div>
-
-                    <FormField id="work_area" label="Area kerja" error={form.errors.work_area}>
-                        <Segmented
-                            value={form.data.work_area}
-                            options={[
-                                { value: 'SURFACE', label: 'Surface' },
-                                { value: 'UNDERGROUND', label: 'Underground' },
-                            ]}
-                            onChange={(value) => form.setData('work_area', value)}
-                        />
-                    </FormField>
-
-                    <label className={cn('flex cursor-pointer items-start gap-3 rounded-xl border p-4 transition', form.data.include_treadmill ? 'border-primary bg-primary-soft' : 'border-line')}>
-                        <input type="checkbox" checked={form.data.include_treadmill} onChange={(event) => form.setData('include_treadmill', event.target.checked)} className="mt-0.5 h-4 w-4 accent-primary" />
-                        <span className="flex-1 text-sm">
-                            <span className="flex flex-wrap items-center justify-between gap-2 font-semibold text-navy">
-                                Tambahan Treadmill
-                                <span>{formatCurrency(treadmill.price)}</span>
-                            </span>
-                            <span className="mt-0.5 block text-xs text-slate-500">
-                                {treadmill.suggested ? `Otomatis dicentang: umur ${treadmill.minAge} tahun ke atas.` : `Disarankan untuk umur ${treadmill.minAge} tahun ke atas.`} Tidak dikenai biaya bila paket sudah berisi treadmill.
-                            </span>
-                        </span>
-                    </label>
-                </div>
-            </Panel>
+                </Panel>
+            )}
 
             <Panel>
                 <AutoBox
-                    rows={[
-                        ['Nomor antrean', portalVisit?.queueNumber ?? 'dibuat saat disimpan'],
-                        [
-                            'Harga paket',
-                            selected ? (
-                                <span>
-                                    {selected.price !== selected.normalPrice && <s className="mr-2 font-normal text-slate-400">{formatCurrency(selected.normalPrice)}</s>}
-                                    {formatCurrency(selected.price)}
-                                </span>
-                            ) : (
-                                '-'
-                            ),
-                        ],
-                        ['Treadmill', form.data.include_treadmill ? formatCurrency(treadmill.price) : 'Tidak'],
-                        ['Total', formatCurrency(total)],
-                        ['Penagihan', companyName ? `Invoice ke ${companyName}` : 'Pribadi'],
-                        ['Stasiun pemeriksaan', 'Disusun dari isi paket'],
-                    ]}
+                    rows={
+                        isMcu
+                            ? [
+                                  ['Nomor antrean', portalVisit?.queueNumber ?? 'dibuat saat disimpan'],
+                                  [
+                                      'Harga paket',
+                                      selected ? (
+                                          <span>
+                                              {selected.price !== selected.normalPrice && <s className="mr-2 font-normal text-slate-400">{formatCurrency(selected.normalPrice)}</s>}
+                                              {formatCurrency(selected.price)}
+                                          </span>
+                                      ) : (
+                                          '-'
+                                      ),
+                                  ],
+                                  ['Treadmill', form.data.include_treadmill ? formatCurrency(treadmill.price) : 'Tidak'],
+                                  ['Total', formatCurrency(total)],
+                                  ['Penagihan', companyName ? `Invoice ke ${companyName}` : 'Pribadi'],
+                                  ['Stasiun pemeriksaan', 'Disusun dari isi paket'],
+                              ]
+                            : [
+                                  ['Nomor antrean', portalVisit?.queueNumber ?? 'dibuat saat disimpan (U-)'],
+                                  ['Tujuan', 'Poli Umum'],
+                                  ['Tarif konsultasi', formatCurrency(consultationFee)],
+                                  ['Penagihan', 'Dibayar pasien'],
+                              ]
+                    }
                 />
 
                 <button type="submit" disabled={form.processing} className={cn(buttonClass.primary, 'mt-5 w-full py-3')}>

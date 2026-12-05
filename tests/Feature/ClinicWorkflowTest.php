@@ -429,8 +429,9 @@ class ClinicWorkflowTest extends TestCase
             'DOCTOR' => [
                 '/cms/poli-mcu', '/cms/poli-mcu/pemeriksaan', "/cms/poli-mcu/pemeriksaan/{$visit->id}",
                 '/cms/poli-mcu/monitoring', '/cms/poli-mcu/resume', "/cms/poli-mcu/resume/{$visit->id}",
+                '/cms/poli-umum',
             ],
-            'SUPER_ADMIN' => ['/cms/peta-role', '/cms/front-office', '/cms/poli-mcu'],
+            'SUPER_ADMIN' => ['/cms/peta-role', '/cms/front-office', '/cms/poli-mcu', '/cms/poli-umum'],
         ];
 
         foreach ($pages as $role => $urls) {

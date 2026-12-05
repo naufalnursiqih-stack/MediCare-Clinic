@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Enums\VisitPurpose;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Support\Carbon;
@@ -15,11 +16,22 @@ use Illuminate\Support\Carbon;
  */
 class VisitConsent extends Model
 {
-    public const DOCUMENTS = ['mcu', 'hiv', 'narkoba'];
+    /** Semua dokumen persetujuan yang tersedia. */
+    public const DOCUMENTS = ['mcu', 'hiv', 'narkoba', 'umum'];
 
     public const DECISIONS = ['AGREE', 'DISAGREE'];
 
     protected $fillable = ['document', 'decision', 'decided_at'];
+
+    /**
+     * Dokumen yang harus disetujui pasien sesuai jenis kunjungan.
+     *
+     * @return array<int, string>
+     */
+    public static function documentsFor(VisitPurpose $purpose): array
+    {
+        return $purpose === VisitPurpose::Mcu ? ['mcu', 'hiv', 'narkoba'] : ['umum'];
+    }
 
     protected function casts(): array
     {

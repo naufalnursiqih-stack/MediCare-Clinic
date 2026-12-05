@@ -63,7 +63,33 @@ export const consentDocuments: ConsentDocumentContent[] = [
         numbered: true,
         note: 'Pastikan Anda telah memahami tujuan pemeriksaan dan penyampaian hasil pemeriksaan sebelum memberikan persetujuan.',
     },
+    {
+        key: 'umum',
+        label: 'DOKUMEN PERSETUJUAN',
+        pageTitle: 'Persetujuan Umum',
+        documentTitle: 'Persetujuan Umum Pelayanan Kesehatan',
+        shortTitle: 'Persetujuan Umum (General Consent)',
+        summary: 'Persetujuan pemeriksaan dan pengobatan oleh dokter Poli Umum, serta kerahasiaan rekam medis.',
+        intro: 'Silakan baca seluruh pernyataan berikut sebelum menentukan pilihan persetujuan.',
+        preamble: 'Sehubungan dengan kunjungan saya ke Poli Umum Klinik Sagraha Husada Medika, dengan ini saya menyatakan hal-hal sebagai berikut:',
+        clauses: [
+            'Saya setuju untuk menjalani pemeriksaan kesehatan, termasuk anamnesis, pengukuran tanda vital, dan pemeriksaan fisik oleh dokter dan tenaga kesehatan Klinik Sagraha Husada Medika.',
+            'Saya setuju untuk menerima tindakan medis sederhana dan pengobatan yang diperlukan sesuai hasil pemeriksaan. Untuk tindakan yang berisiko, dokter akan menjelaskan dan meminta persetujuan tersendiri.',
+            'Saya memahami bahwa informasi kesehatan saya dicatat dalam rekam medis dan dijaga kerahasiaannya, serta hanya dibuka kepada pihak lain dengan persetujuan saya atau sesuai ketentuan peraturan perundang-undangan.',
+            'Saya bersedia memberikan informasi yang benar mengenai keluhan, riwayat penyakit, dan riwayat alergi saya, serta membayar biaya konsultasi dan pengobatan sesuai tarif yang berlaku.',
+        ],
+        numbered: true,
+        closing: 'Demikian persetujuan ini saya buat secara sadar, tanpa adanya paksaan dari pihak manapun.',
+        note: 'Bila ada hal yang belum jelas, silakan tanyakan kepada petugas Front Office atau dokter sebelum memberikan persetujuan.',
+    },
 ];
+
+/** Dokumen yang harus disetujui pasien sesuai jenis kunjungan (sama dengan VisitConsent::documentsFor). */
+export function consentDocumentsFor(purpose: 'MCU' | 'GENERAL' | 'CONTROL'): ConsentDocumentContent[] {
+    const keys: ConsentDocumentKey[] = purpose === 'MCU' ? ['mcu', 'hiv', 'narkoba'] : ['umum'];
+
+    return consentDocuments.filter((document) => keys.includes(document.key));
+}
 
 export function findConsentDocument(key: ConsentDocumentKey): ConsentDocumentContent {
     const document = consentDocuments.find((item) => item.key === key);

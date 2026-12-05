@@ -1,5 +1,6 @@
 import {
     Building2,
+    HeartPulse,
     ClipboardCheck,
     ClipboardList,
     FileText,
@@ -45,6 +46,9 @@ const poliMcu: NavItem[] = [
     { href: '/cms/poli-mcu/resume', label: 'Resume & Fit to Work', icon: ShieldCheck },
 ];
 
+/** Menu Poli Umum: dokter yang sama (role Poli MCU) memeriksa pasien Pelayanan Umum. */
+const poliUmum: NavItem[] = [{ href: '/cms/poli-umum', label: 'Antrean Poli Umum', icon: HeartPulse }];
+
 const patients: NavItem = { href: '/cms/patients', label: 'Pasien', icon: Users };
 
 /** Data master & pengaturan, khusus Super User. */
@@ -62,12 +66,17 @@ export function navigationFor(role: StaffRole | null): NavGroup[] {
         case 'front_office':
             return [{ title: null, items: [...frontOffice, patients] }];
         case 'poli_mcu':
-            return [{ title: null, items: [...poliMcu, patients] }];
+            return [
+                { title: 'Poli MCU', items: poliMcu },
+                { title: 'Poli Umum', items: poliUmum },
+                { title: null, items: [patients] },
+            ];
         case 'super_user':
             return [
                 { title: null, items: [{ href: '/cms', label: 'Dashboard', icon: LayoutDashboard }] },
                 { title: 'Front Office', items: frontOffice },
                 { title: 'Poli MCU', items: poliMcu },
+                { title: 'Poli Umum', items: poliUmum },
                 { title: 'Data Master', items: masterData },
             ];
         default:

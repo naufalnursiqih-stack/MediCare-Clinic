@@ -1,7 +1,8 @@
 import { Head, router } from '@inertiajs/react';
-import { AlertCircle, ChevronRight, ClipboardPlus, Clock, Info, UserRoundPlus, type LucideIcon } from 'lucide-react';
+import { AlertCircle, Camera, CheckCircle2, ChevronRight, ClipboardPlus, Clock, Info, UserRoundPlus, type LucideIcon } from 'lucide-react';
 import { useState } from 'react';
 
+import CameraCapture from '@/components/camera-capture';
 import PatientLayout from '@/layouts/patient-layout';
 import { cn } from '@/lib/utils';
 
@@ -30,33 +31,63 @@ const purposeOptions: PurposeOption[] = [
         value: 'GENERAL',
         title: 'Pelayanan Umum',
         description: 'Konsultasi dengan dokter dan pemeriksaan kesehatan umum.',
-        actionLabel: 'Segera hadir',
+        actionLabel: 'Pilih Pelayanan Umum',
         hint: 'Konsultasi dokter',
         icon: UserRoundPlus,
-        isAvailable: false,
+        isAvailable: true,
     },
 ];
 
-/**
- * Pilih tujuan kunjungan. Saat ini klinik baru melayani MCU lewat portal;
- * server membuat kunjungan MCU lalu mengarahkan ke halaman persetujuan.
- */
-export default function VisitStartPage() {
-    const [isProcessing, setIsProcessing] = useState(false);
-    const [errorMessage, setErrorMessage] = useState('');
+type VisitStartProps = {
+    /** Foto wajah tersimpan (data URL), bila ada. */
+    photo: string | null;
+    /** Foto diambil ulang setiap kunjungan; pilihan tujuan terbuka setelah berfoto hari ini. */
+    photoTakenToday: boolean;
+};
 
-    function startVisit() {
+/**
+ * Langkah 1: foto wajah dari kamera. Langkah 2: pilih tujuan kunjungan (MCU atau Pelayanan Umum).
+ * Server membuat kunjungan sesuai tujuan (antrean M- / U-) lalu mengarahkan ke halaman persetujuan.
+ */
+export default function VisitStartPage({ photo, photoTakenToday }: VisitStartProps) {
+    const [processingPurpose, setProcessingPurpose] = useState<PurposeOption['value'] | null>(null);
+    const isProcessing = processingPurpose !== null;
+    const [errorMessage, setErrorMessage] = useState('');
+    const [isSavingPhoto, setIsSavingPhoto] = useState(false);
+    const [photoError, setPhotoError] = useState<string>();
+    /** Perangkat tanpa kamera: pasien boleh lanjut, foto diambil petugas Front Office. */
+    const [skipPhoto, setSkipPhoto] = useState(false);
+    const canChoosePurpose = photoTakenToday || skipPhoto;
+
+    function savePhoto(dataUrl: string) {
+        router.post(
+            '/tujuan/foto',
+            { photo: dataUrl },
+            {
+                preserveScroll: true,
+                onStart: () => setIsSavingPhoto(true),
+                onError: (errors) => setPhotoError(errors.photo ?? 'Foto gagal disimpan.'),
+                onSuccess: () => {
+                    setPhotoError(undefined);
+                    setSkipPhoto(false);
+                },
+                onFinish: () => setIsSavingPhoto(false),
+            },
+        );
+    }
+
+    function startVisit(purpose: PurposeOption['value']) {
         router.post(
             '/tujuan',
-            {},
+            { purpose, skip_photo: skipPhoto && !photoTakenToday },
             {
                 onStart: () => {
-                    setIsProcessing(true);
+                    setProcessingPurpose(purpose);
                     setErrorMessage('');
                 },
-                onError: () => setErrorMessage('Kunjungan gagal dibuat. Silakan coba kembali.'),
+                onError: (errors) => setErrorMessage(errors.photo ?? errors.purpose ?? 'Kunjungan gagal dibuat. Silakan coba kembali.'),
                 onNetworkError: () => setErrorMessage('Tidak dapat menghubungi server. Silakan coba kembali.'),
-                onFinish: () => setIsProcessing(false),
+                onFinish: () => setProcessingPurpose(null),
             },
         );
     }
@@ -72,17 +103,40 @@ export default function VisitStartPage() {
                     </div>
                     <p className="mb-1 text-[11px] font-semibold tracking-[0.2em] text-sky uppercase">Patient Portal</p>
                     <h1 className="text-2xl font-bold tracking-tight text-ink sm:text-3xl">Tujuan Kunjungan</h1>
-                    <p className="mt-2 text-sm text-slate-500">Silakan pilih layanan kesehatan yang ingin Anda gunakan.</p>
+                    <p className="mt-2 text-sm text-slate-500">Ambil foto wajah, lalu pilih layanan kesehatan yang ingin Anda gunakan.</p>
                 </div>
 
-                <div className="space-y-3">
+                <section className="mb-5 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
+                    <StepTitle number={1} title="Foto wajah" done={photoTakenToday} />
+                    <p className="mt-1 mb-4 text-sm leading-5 text-slate-500">
+                        Ambil foto wajah langsung dari kamera. Foto membantu petugas mencocokkan identitas Anda saat datang ke klinik.
+                    </p>
+                    <CameraCapture photo={photoTakenToday ? photo : null} onSave={savePhoto} saving={isSavingPhoto} error={photoError} />
+
+                    {!photoTakenToday && (
+                        <label className="mt-4 flex cursor-pointer items-start gap-2 text-xs leading-5 text-slate-500">
+                            <input type="checkbox" checked={skipPhoto} onChange={(event) => setSkipPhoto(event.target.checked)} className="mt-0.5 accent-royal" />
+                            Perangkat saya tidak memiliki kamera. Lanjut tanpa foto, dan foto akan diambil petugas Front Office.
+                        </label>
+                    )}
+                </section>
+
+                <StepTitle number={2} title="Pilih tujuan kunjungan" done={false} />
+                {!canChoosePurpose && (
+                    <p className="mt-1 flex items-center gap-1.5 text-xs text-slate-500">
+                        <Camera size={14} />
+                        Ambil foto wajah terlebih dahulu untuk memilih tujuan kunjungan.
+                    </p>
+                )}
+
+                <div className="mt-3 space-y-3">
                     {purposeOptions.map((option) => (
                         <PurposeCard
                             key={option.value}
                             option={option}
-                            isProcessing={isProcessing && option.isAvailable}
-                            disabled={isProcessing || !option.isAvailable}
-                            onSelect={startVisit}
+                            isProcessing={processingPurpose === option.value}
+                            disabled={isProcessing || !option.isAvailable || !canChoosePurpose}
+                            onSelect={() => startVisit(option.value)}
                         />
                     ))}
                 </div>
@@ -106,6 +160,20 @@ export default function VisitStartPage() {
     );
 }
 
+/** Judul langkah bernomor; centang hijau bila langkah sudah selesai. */
+function StepTitle({ number, title, done }: { number: number; title: string; done: boolean }) {
+    return (
+        <h2 className="flex items-center gap-2 text-base font-bold text-ink">
+            {done ? (
+                <CheckCircle2 size={22} className="text-emerald-600" />
+            ) : (
+                <span className="flex h-6 w-6 items-center justify-center rounded-full bg-blue-50 text-xs font-bold text-royal">{number}</span>
+            )}
+            {title}
+        </h2>
+    );
+}
+
 type PurposeCardProps = {
     option: PurposeOption;
     isProcessing: boolean;
@@ -125,14 +193,14 @@ function PurposeCard({ option, isProcessing, disabled, onSelect }: PurposeCardPr
             aria-describedby={option.isAvailable ? undefined : `${option.value}-unavailable`}
             className={cn(
                 'group w-full rounded-2xl border border-slate-200 bg-white p-4 text-left shadow-sm transition duration-200 sm:p-5',
-                option.isAvailable ? 'hover:border-blue-300 hover:shadow-md disabled:cursor-not-allowed disabled:opacity-60' : 'cursor-not-allowed opacity-60',
+                option.isAvailable ? 'enabled:hover:border-blue-300 enabled:hover:shadow-md disabled:cursor-not-allowed disabled:opacity-60' : 'cursor-not-allowed opacity-60',
             )}
         >
             <div className="flex items-center gap-4">
                 <div
                     className={cn(
                         'flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-royal transition',
-                        option.isAvailable && 'group-hover:bg-ink group-hover:text-white',
+                        option.isAvailable && !disabled && 'group-hover:bg-ink group-hover:text-white',
                     )}
                 >
                     {isProcessing ? (

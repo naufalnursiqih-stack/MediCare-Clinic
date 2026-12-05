@@ -40,6 +40,7 @@ use Illuminate\Support\Facades\DB;
  * @property string|null $package_price
  * @property bool $includes_treadmill
  * @property string|null $treadmill_price null bila treadmill tidak dipilih atau sudah termasuk paket
+ * @property string|null $consultation_fee tarif konsultasi Pelayanan Umum
  * @property int|null $company_invoice_id
  * @property string|null $destination_poli
  * @property string|null $complaint
@@ -83,6 +84,7 @@ class PatientVisit extends Model
         'package_price',
         'includes_treadmill',
         'treadmill_price',
+        'consultation_fee',
         'destination_poli',
         'complaint',
         'status',
@@ -104,6 +106,7 @@ class PatientVisit extends Model
             'package_price' => 'decimal:2',
             'includes_treadmill' => 'boolean',
             'treadmill_price' => 'decimal:2',
+            'consultation_fee' => 'decimal:2',
             'purpose' => VisitPurpose::class,
             'mcu_type' => McuType::class,
             'status' => VisitStatus::class,
@@ -148,6 +151,14 @@ class PatientVisit extends Model
     }
 
     /**
+     * @return HasOne<GeneralConsultation, $this>
+     */
+    public function consultation(): HasOne
+    {
+        return $this->hasOne(GeneralConsultation::class);
+    }
+
+    /**
      * @return BelongsTo<CompanyInvoice, $this>
      */
     public function invoice(): BelongsTo
@@ -189,16 +200,21 @@ class PatientVisit extends Model
         return $this->purpose === VisitPurpose::Mcu;
     }
 
+    public function isGeneral(): bool
+    {
+        return $this->purpose === VisitPurpose::General;
+    }
+
     /**
-     * Total biaya kunjungan: harga paket + tambahan treadmill.
+     * Total biaya kunjungan: harga paket + tambahan treadmill (MCU), atau tarif konsultasi (Pelayanan Umum).
      */
     public function totalPrice(): ?float
     {
-        if ($this->package_price === null) {
+        if ($this->package_price === null && $this->consultation_fee === null) {
             return null;
         }
 
-        return (float) $this->package_price + (float) ($this->treadmill_price ?? 0);
+        return (float) ($this->package_price ?? 0) + (float) ($this->treadmill_price ?? 0) + (float) ($this->consultation_fee ?? 0);
     }
 
     /**

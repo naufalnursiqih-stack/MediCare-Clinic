@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Cms\FrontOffice;
 
 use App\Enums\McuStation;
 use App\Enums\StationStatus;
+use App\Enums\VisitPurpose;
 use App\Enums\VisitStatus;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\VisitResource;
@@ -15,20 +16,23 @@ use Inertia\Response;
 
 /**
  * Antrean & routing (sub-role "Nomor Antrian & Routing"): posisi peserta di tiap stasiun,
- * status antropometri, dan cetak ulang slip.
+ * status antropometri, dan cetak ulang slip. Bisa disaring per jenis kunjungan (MCU / Umum).
  */
 class QueueController extends Controller
 {
     public function index(Request $request): Response
     {
         $date = Carbon::parse($request->query('date', today()->toDateString()));
+        $purpose = VisitPurpose::tryFrom((string) $request->query('purpose'));
 
-        $visits = PatientVisit::query()
-            ->with(['stations', 'fitToWork', 'examination'])
+        $allVisits = PatientVisit::query()
+            ->with(['stations', 'fitToWork', 'examination', 'consultation'])
             ->whereDate('visit_date', $date)
             ->whereIn('status', VisitStatus::queued())
+            ->orderBy('purpose')
             ->orderBy('queue_sequence')
             ->get();
+        $visits = $purpose ? $allVisits->where('purpose', $purpose)->values() : $allVisits;
 
         $stationLoad = collect(McuStation::cases())
             ->map(function (McuStation $station) use ($visits) {
@@ -46,13 +50,19 @@ class QueueController extends Controller
 
         return Inertia::render('cms/front-office/queue', [
             'date' => $date->toDateString(),
+            'purpose' => $purpose?->value,
+            'purposeCounts' => [
+                'ALL' => $allVisits->count(),
+                VisitPurpose::Mcu->value => $allVisits->where('purpose', VisitPurpose::Mcu)->count(),
+                VisitPurpose::General->value => $allVisits->where('purpose', VisitPurpose::General)->count(),
+            ],
             'visits' => VisitResource::collection($visits),
             'stationLoad' => $stationLoad,
         ]);
     }
 
     /**
-     * Slip antrean (bisa dicetak): nomor, identitas, dan checklist stasiun.
+     * Slip antrean (bisa dicetak): nomor, identitas, checklist stasiun (MCU) atau tujuan poli & tarif (Pelayanan Umum).
      */
     public function slip(PatientVisit $visit): Response
     {

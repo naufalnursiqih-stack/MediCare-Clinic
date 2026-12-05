@@ -23,7 +23,7 @@ export type ServiceCategory = {
 export type ConsentDecision = 'AGREE' | 'DISAGREE';
 
 /** Kunci dokumen persetujuan, sama dengan segmen URL `/consent/{document}`. */
-export type ConsentDocumentKey = 'mcu' | 'hiv' | 'narkoba';
+export type ConsentDocumentKey = 'mcu' | 'hiv' | 'narkoba' | 'umum';
 
 /** Isi satu dokumen persetujuan. */
 export type ConsentDocumentContent = {

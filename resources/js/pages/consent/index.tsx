@@ -1,5 +1,5 @@
 import { Head } from '@inertiajs/react';
-import { AlertCircle, CheckCircle2, ClipboardList, FileText, HeartPulse, Pill, ShieldCheck } from 'lucide-react';
+import { AlertCircle, CheckCircle2, ClipboardList, FileText, HeartPulse, Pill, ShieldCheck, Stethoscope } from 'lucide-react';
 import type { ReactNode } from 'react';
 
 import ConsentChoiceCard from '@/components/consent/consent-choice-card';
@@ -7,7 +7,7 @@ import { useConsent } from '@/components/consent/consent-context';
 import ConsentPreview from '@/components/consent/consent-preview';
 import ConsentSignature from '@/components/consent/consent-signature';
 import PortalFooter from '@/components/portal-footer';
-import { consentDocuments } from '@/data/consent-documents';
+import { consentDocumentsFor } from '@/data/consent-documents';
 import ConsentLayout from '@/layouts/consent-layout';
 import PatientLayout from '@/layouts/patient-layout';
 import { withVisitId } from '@/lib/utils';
@@ -17,6 +17,7 @@ const documentIcons = {
     mcu: ClipboardList,
     hiv: HeartPulse,
     narkoba: Pill,
+    umum: Stethoscope,
 };
 
 type ConsentIndexProps = {
@@ -25,11 +26,12 @@ type ConsentIndexProps = {
     patient: Patient;
 };
 
-export default function ConsentIndex({ visitId, patient }: ConsentIndexProps) {
+export default function ConsentIndex({ visitId, purpose, patient }: ConsentIndexProps) {
     const { decisions, setDecision, signature, setSignature, isPreviewOpen, setIsPreviewOpen } = useConsent();
+    const documents = consentDocumentsFor(purpose);
 
-    const totalCount = consentDocuments.length;
-    const completedCount = Object.values(decisions).filter(Boolean).length;
+    const totalCount = documents.length;
+    const completedCount = documents.filter((document) => decisions[document.key]).length;
     const remainingCount = totalCount - completedCount;
 
     if (isPreviewOpen && signature) {
@@ -39,6 +41,7 @@ export default function ConsentIndex({ visitId, patient }: ConsentIndexProps) {
                 <ConsentPreview
                     visitId={visitId}
                     patient={patient}
+                    documents={documents}
                     signature={signature}
                     decisions={decisions}
                     onBack={() => setIsPreviewOpen(false)}
@@ -93,7 +96,7 @@ export default function ConsentIndex({ visitId, patient }: ConsentIndexProps) {
 
                 {/* Kartu persetujuan */}
                 <div className="space-y-3">
-                    {consentDocuments.map((document, index) => (
+                    {documents.map((document, index) => (
                         <ConsentChoiceCard
                             key={document.key}
                             name={`${document.key}Consent`}
@@ -102,7 +105,7 @@ export default function ConsentIndex({ visitId, patient }: ConsentIndexProps) {
                             description={document.summary}
                             icon={documentIcons[document.key]}
                             documentUrl={withVisitId(`/consent/${document.key}`, visitId)}
-                            decision={decisions[document.key]}
+                            decision={decisions[document.key] ?? null}
                             onChange={(decision) => setDecision(document.key, decision)}
                         />
                     ))}

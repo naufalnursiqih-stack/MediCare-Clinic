@@ -14,6 +14,7 @@ type FrontOfficeHomeProps = {
     stats: {
         registered: number;
         mcu: number;
+        general: number;
         waiting: number;
         waitingVerification: number;
         batchArrived: number;
@@ -58,7 +59,7 @@ export default function FrontOfficeHome({ staffName, stats, batches, recentVisit
             </div>
 
             <div className="mb-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-                <StatCard icon={ClipboardCheck} label="Terdaftar hari ini" value={stats.registered} hint={`${stats.mcu} MCU · ${stats.registered - stats.mcu} berobat/kontrol`} />
+                <StatCard icon={ClipboardCheck} label="Terdaftar hari ini" value={stats.registered} hint={`${stats.mcu} MCU · ${stats.general} Pelayanan Umum`} />
                 <StatCard icon={ListOrdered} label="Menunggu dipanggil" value={stats.waiting} hint={`${stats.waitingVerification} dari portal menunggu verifikasi`} />
                 <StatCard icon={Building2} label="Peserta rombongan hadir" value={`${stats.batchArrived}/${stats.batchTotal}`} hint={`${batches.length} rombongan hari ini`} />
                 <StatCard icon={Wallet} label="Invoice belum lunas" value={stats.openInvoices} hint={formatCurrency(stats.openInvoiceTotal)} />

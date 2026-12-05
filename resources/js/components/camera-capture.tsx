@@ -16,57 +16,135 @@ type CameraCaptureProps = {
 /** Lebar foto yang disimpan (px). Cukup untuk identitas, tetap kecil untuk database. */
 const PHOTO_WIDTH = 480;
 
+/** Kamera pilihan terakhir disimpan di browser, supaya tidak perlu memilih ulang. */
+const CAMERA_STORAGE_KEY = 'meidac.camera-device';
+
+/** Kamera virtual (aplikasi meeting/screen share) dan kamera inframerah tidak menghasilkan foto wajah biasa. */
+const UNSUITABLE_CAMERA = /virtual|\bir\b|infrared|obs|eshare|snap camera|manycam/i;
+
+/** Pesan yang mudah dipahami untuk tiap jenis kegagalan kamera dari browser. */
+function cameraErrorMessage(error: unknown): string {
+    const name = error instanceof DOMException ? error.name : '';
+
+    switch (name) {
+        case 'NotAllowedError':
+        case 'SecurityError':
+            return 'Akses kamera ditolak. Klik ikon gembok/kamera di address bar, pilih Izinkan (Allow), lalu coba lagi.';
+        case 'NotFoundError':
+        case 'OverconstrainedError':
+            return 'Kamera tidak ditemukan. Pastikan kamera terpasang, lalu coba lagi.';
+        case 'NotReadableError':
+        case 'AbortError':
+            return 'Kamera sedang dipakai aplikasi lain (mis. Zoom/Meet/Teams). Tutup aplikasi tersebut, lalu coba lagi.';
+        default:
+            return 'Kamera tidak bisa dibuka. Coba pilih kamera lain atau muat ulang halaman.';
+    }
+}
+
 /**
  * Ambil foto wajah langsung dari kamera perangkat (HP / laptop) lewat browser.
  * Alur: Buka kamera → Ambil foto → pratinjau → Ulangi / Gunakan foto.
+ * Bila perangkat punya beberapa kamera, pengguna bisa memilih kamera yang dipakai.
  */
 export default function CameraCapture({ photo, onSave, saving = false, error, className }: CameraCaptureProps) {
     const videoRef = useRef<HTMLVideoElement>(null);
-    const streamRef = useRef<MediaStream | null>(null);
-    const [isOpen, setIsOpen] = useState(false);
+    const [stream, setStream] = useState<MediaStream | null>(null);
+    const [isStarting, setIsStarting] = useState(false);
+    const [isVideoReady, setIsVideoReady] = useState(false);
     const [preview, setPreview] = useState<string | null>(null);
     const [cameraError, setCameraError] = useState('');
+    const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
+    const [deviceId, setDeviceId] = useState<string>(() => (typeof window === 'undefined' ? '' : (window.localStorage.getItem(CAMERA_STORAGE_KEY) ?? '')));
 
-    const stopCamera = useCallback(() => {
-        streamRef.current?.getTracks().forEach((track) => track.stop());
-        streamRef.current = null;
+    const stopStream = useCallback((current: MediaStream | null) => {
+        current?.getTracks().forEach((track) => track.stop());
     }, []);
 
-    useEffect(() => stopCamera, [stopCamera]);
+    // Kamera dimatikan saat komponen ditutup / halaman berpindah.
+    useEffect(() => () => stopStream(stream), [stream, stopStream]);
 
-    async function openCamera() {
-        setCameraError('');
-        setPreview(null);
+    // Video baru ada di DOM setelah render, jadi stream dipasang di sini (bukan langsung setelah getUserMedia).
+    useEffect(() => {
+        const video = videoRef.current;
 
-        if (!navigator.mediaDevices?.getUserMedia) {
-            setCameraError('Browser ini tidak mendukung kamera. Gunakan Chrome / Safari terbaru dengan alamat https.');
+        if (!video || !stream || preview) {
             return;
         }
 
+        video.srcObject = stream;
+        void video.play().catch(() => undefined);
+    }, [stream, preview]);
+
+    async function startCamera(requestedDeviceId: string) {
+        setCameraError('');
+        setPreview(null);
+        setIsVideoReady(false);
+
+        if (!window.isSecureContext) {
+            setCameraError(`Kamera hanya bisa dipakai lewat https atau localhost. Buka aplikasi lewat http://localhost${window.location.port ? `:${window.location.port}` : ''} untuk uji di komputer ini.`);
+            return;
+        }
+
+        if (!navigator.mediaDevices?.getUserMedia) {
+            setCameraError('Browser ini tidak mendukung kamera. Gunakan Chrome, Edge, atau Safari versi terbaru.');
+            return;
+        }
+
+        setIsStarting(true);
+        stopStream(stream);
+
         try {
-            const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 960 } }, audio: false });
-            streamRef.current = stream;
-            setIsOpen(true);
-            requestAnimationFrame(() => {
-                if (videoRef.current) {
-                    videoRef.current.srcObject = stream;
-                    void videoRef.current.play();
-                }
-            });
-        } catch {
-            setCameraError('Kamera tidak bisa dibuka. Izinkan akses kamera di browser, lalu coba lagi.');
+            const video: MediaTrackConstraints = requestedDeviceId
+                ? { deviceId: { exact: requestedDeviceId }, width: { ideal: 960 } }
+                : { facingMode: 'user', width: { ideal: 960 } };
+            let nextStream = await navigator.mediaDevices.getUserMedia({ video, audio: false });
+
+            // Daftar kamera (beserta namanya) baru tersedia setelah izin kamera diberikan.
+            const cameras = (await navigator.mediaDevices.enumerateDevices()).filter((device) => device.kind === 'videoinput');
+            const activeId = nextStream.getVideoTracks()[0]?.getSettings().deviceId ?? '';
+            const activeCamera = cameras.find((camera) => camera.deviceId === activeId);
+            const betterCamera = cameras.find((camera) => !UNSUITABLE_CAMERA.test(camera.label));
+
+            // Tanpa pilihan tersimpan, browser kadang membuka kamera virtual/IR: pindah ke kamera biasa.
+            if (!requestedDeviceId && activeCamera && UNSUITABLE_CAMERA.test(activeCamera.label) && betterCamera) {
+                stopStream(nextStream);
+                nextStream = await navigator.mediaDevices.getUserMedia({ video: { deviceId: { exact: betterCamera.deviceId }, width: { ideal: 960 } }, audio: false });
+            }
+
+            const usedId = nextStream.getVideoTracks()[0]?.getSettings().deviceId ?? '';
+            setDevices(cameras);
+            setDeviceId(usedId);
+            window.localStorage.setItem(CAMERA_STORAGE_KEY, usedId);
+            setStream(nextStream);
+        } catch (exception) {
+            // Kamera tersimpan sudah tidak ada (mis. webcam USB dicabut): coba lagi dengan kamera bawaan.
+            if (requestedDeviceId && exception instanceof DOMException && ['NotFoundError', 'OverconstrainedError'].includes(exception.name)) {
+                window.localStorage.removeItem(CAMERA_STORAGE_KEY);
+                setIsStarting(false);
+                await startCamera('');
+                return;
+            }
+
+            setCameraError(cameraErrorMessage(exception));
+        } finally {
+            setIsStarting(false);
         }
     }
 
     function closeCamera() {
-        stopCamera();
-        setIsOpen(false);
+        stopStream(stream);
+        setStream(null);
         setPreview(null);
+        setIsVideoReady(false);
     }
 
     function takePhoto() {
         const video = videoRef.current;
-        if (!video || !video.videoWidth) return;
+
+        if (!video || !video.videoWidth) {
+            setCameraError('Gambar kamera belum muncul. Tunggu sebentar atau pilih kamera lain.');
+            return;
+        }
 
         const canvas = document.createElement('canvas');
         canvas.width = PHOTO_WIDTH;
@@ -76,10 +154,15 @@ export default function CameraCapture({ photo, onSave, saving = false, error, cl
     }
 
     function confirmPhoto() {
-        if (!preview) return;
+        if (!preview) {
+            return;
+        }
+
         onSave(preview);
         closeCamera();
     }
+
+    const isOpen = stream !== null;
 
     return (
         <div className={cn('space-y-3', className)}>
@@ -88,31 +171,70 @@ export default function CameraCapture({ photo, onSave, saving = false, error, cl
                     {preview ? (
                         <img src={preview} alt="Pratinjau foto" className="aspect-[4/3] w-full object-cover" />
                     ) : (
-                        <video ref={videoRef} playsInline muted className="aspect-[4/3] w-full -scale-x-100 object-cover" />
+                        <div className="relative">
+                            <video
+                                ref={videoRef}
+                                autoPlay
+                                playsInline
+                                muted
+                                onLoadedData={() => setIsVideoReady(true)}
+                                className="aspect-[4/3] w-full -scale-x-100 object-cover"
+                            />
+                            {!isVideoReady && (
+                                <div className="absolute inset-0 flex items-center justify-center gap-2 text-sm text-slate-300">
+                                    <LoaderCircle size={18} className="animate-spin" />
+                                    Menyalakan kamera...
+                                </div>
+                            )}
+                        </div>
                     )}
 
-                    <div className="flex flex-wrap items-center justify-center gap-2 bg-white p-3">
-                        {preview ? (
-                            <>
-                                <button type="button" onClick={() => setPreview(null)} className="inline-flex items-center gap-1.5 rounded-lg border border-line px-3 py-2 text-sm font-semibold text-slate-600 hover:border-primary">
-                                    <RefreshCw size={15} />
-                                    Ulangi
-                                </button>
-                                <button type="button" onClick={confirmPhoto} className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-2 text-sm font-semibold text-white hover:bg-navy">
-                                    <Camera size={15} />
-                                    Gunakan foto
-                                </button>
-                            </>
-                        ) : (
-                            <button type="button" onClick={takePhoto} className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-white hover:bg-navy">
-                                <Camera size={15} />
-                                Ambil foto
-                            </button>
+                    <div className="space-y-3 bg-white p-3">
+                        {devices.length > 1 && !preview && (
+                            <label className="flex items-center gap-2 text-xs text-slate-500">
+                                Kamera
+                                <select
+                                    value={deviceId}
+                                    onChange={(event) => void startCamera(event.target.value)}
+                                    className="min-w-0 flex-1 rounded-lg border border-line bg-white px-2 py-1.5 text-sm text-navy"
+                                >
+                                    {devices.map((device, index) => (
+                                        <option key={device.deviceId} value={device.deviceId}>
+                                            {device.label || `Kamera ${index + 1}`}
+                                        </option>
+                                    ))}
+                                </select>
+                            </label>
                         )}
-                        <button type="button" onClick={closeCamera} className="inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-semibold text-slate-500 hover:text-navy">
-                            <X size={15} />
-                            Batal
-                        </button>
+
+                        <div className="flex flex-wrap items-center justify-center gap-2">
+                            {preview ? (
+                                <>
+                                    <button type="button" onClick={() => setPreview(null)} className="inline-flex items-center gap-1.5 rounded-lg border border-line px-3 py-2 text-sm font-semibold text-slate-600 hover:border-primary">
+                                        <RefreshCw size={15} />
+                                        Ulangi
+                                    </button>
+                                    <button type="button" onClick={confirmPhoto} className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-2 text-sm font-semibold text-white hover:bg-navy">
+                                        <Camera size={15} />
+                                        Gunakan foto
+                                    </button>
+                                </>
+                            ) : (
+                                <button
+                                    type="button"
+                                    onClick={takePhoto}
+                                    disabled={!isVideoReady}
+                                    className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-white hover:bg-navy disabled:opacity-50"
+                                >
+                                    <Camera size={15} />
+                                    Ambil foto
+                                </button>
+                            )}
+                            <button type="button" onClick={closeCamera} className="inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-semibold text-slate-500 hover:text-navy">
+                                <X size={15} />
+                                Batal
+                            </button>
+                        </div>
                     </div>
                 </div>
             ) : (
@@ -122,18 +244,18 @@ export default function CameraCapture({ photo, onSave, saving = false, error, cl
                     </div>
                     <button
                         type="button"
-                        onClick={openCamera}
-                        disabled={saving}
+                        onClick={() => void startCamera(deviceId)}
+                        disabled={saving || isStarting}
                         className="inline-flex items-center gap-2 rounded-xl border border-line bg-white px-4 py-2.5 text-sm font-semibold text-navy transition hover:border-primary disabled:opacity-60"
                     >
-                        {saving ? <LoaderCircle size={16} className="animate-spin" /> : <Camera size={16} />}
-                        {photo ? 'Ganti foto' : 'Buka kamera'}
+                        {saving || isStarting ? <LoaderCircle size={16} className="animate-spin" /> : <Camera size={16} />}
+                        {isStarting ? 'Membuka kamera...' : photo ? 'Ganti foto' : 'Buka kamera'}
                     </button>
                 </div>
             )}
 
             {(cameraError || error) && (
-                <p role="alert" className="text-xs text-red-600">
+                <p role="alert" className="text-xs leading-5 text-red-600">
                     {cameraError || error}
                 </p>
             )}

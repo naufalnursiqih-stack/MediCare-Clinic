@@ -58,12 +58,19 @@ export type Visit = {
     packagePrice: number | null;
     includesTreadmill: boolean;
     treadmillPrice: number | null;
+    /** Tarif konsultasi Pelayanan Umum (dibayar pasien). */
+    consultationFee: number | null;
     totalPrice: number | null;
     hasMeasurements?: boolean;
     destinationPoli: string | null;
     complaint: string | null;
     progress?: number;
     stations?: VisitStation[];
+    consultation?: {
+        diagnosis: string;
+        examinedBy: string | null;
+        examinedAt: string | null;
+    } | null;
     fitToWork?: {
         decision: FitStatus;
         decisionLabel: string;

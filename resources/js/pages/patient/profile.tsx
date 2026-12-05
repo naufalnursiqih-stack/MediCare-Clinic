@@ -1,8 +1,7 @@
-import { Head, Link, router, useForm } from '@inertiajs/react';
+import { Head, Link, useForm } from '@inertiajs/react';
 import { BriefcaseBusiness, CalendarClock, Camera, LoaderCircle, Phone, UserRound } from 'lucide-react';
-import { useState, type FormEvent } from 'react';
+import { type FormEvent } from 'react';
 
-import CameraCapture from '@/components/camera-capture';
 import CompanySelect, { OTHER_COMPANY_OPTION } from '@/components/form/company-select';
 import FormField from '@/components/form/form-field';
 import FormSection from '@/components/form/form-section';
@@ -187,28 +186,13 @@ export default function Profile({ profile, visits, photo, companies }: ProfilePr
     );
 }
 
-/** Foto wajah dari kamera HP/laptop, dipakai petugas untuk mencocokkan identitas saat datang. */
+/** Foto wajah terakhir (baca saja). Foto diambil lewat kamera saat membuat kunjungan di halaman Tujuan Kunjungan. */
 function PhotoSection({ photo }: { photo: string | null }) {
-    const [saving, setSaving] = useState(false);
-    const [error, setError] = useState<string>();
-
-    function save(dataUrl: string) {
-        router.post(
-            '/profil/foto',
-            { photo: dataUrl },
-            {
-                preserveScroll: true,
-                onStart: () => setSaving(true),
-                onError: (errors) => setError(errors.photo ?? 'Foto gagal disimpan.'),
-                onSuccess: () => setError(undefined),
-                onFinish: () => setSaving(false),
-            },
-        );
-    }
-
     return (
-        <FormSection icon={Camera} title="Foto Wajah" description="Ambil foto langsung dari kamera. Foto membantu petugas mencocokkan identitas Anda.">
-            <CameraCapture photo={photo} onSave={save} saving={saving} error={error} />
+        <FormSection icon={Camera} title="Foto Wajah" description="Foto diambil lewat kamera setiap kali Anda membuat kunjungan, sebelum memilih tujuan kunjungan.">
+            <div className="flex h-28 w-28 items-center justify-center overflow-hidden rounded-xl border border-line bg-surface">
+                {photo ? <img src={photo} alt="Foto wajah Anda" className="h-full w-full object-cover" /> : <Camera size={28} className="text-slate-300" />}
+            </div>
         </FormSection>
     );
 }

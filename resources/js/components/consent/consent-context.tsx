@@ -2,7 +2,7 @@ import { createContext, useContext, useState, type ReactNode } from 'react';
 
 import type { ConsentDecision, ConsentDocumentKey } from '@/types';
 
-type Decisions = Record<ConsentDocumentKey, ConsentDecision | null>;
+type Decisions = Partial<Record<ConsentDocumentKey, ConsentDecision | null>>;
 
 type ConsentContextValue = {
     /** Pilihan pasien per dokumen (`null` = belum dipilih). */
@@ -19,7 +19,7 @@ type ConsentContextValue = {
 
 const ConsentContext = createContext<ConsentContextValue | null>(null);
 
-const EMPTY_DECISIONS: Decisions = { mcu: null, hiv: null, narkoba: null };
+const EMPTY_DECISIONS: Decisions = {};
 
 /**
  * Menyimpan pilihan persetujuan selama pasien berpindah antara halaman

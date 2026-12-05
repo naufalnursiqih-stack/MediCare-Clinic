@@ -54,6 +54,23 @@ const stageInfo: Record<VisitStage, { label: string; note: string }> = {
     },
 };
 
+/** Pelayanan Umum tidak memakai stasiun MCU: pasien menunggu dipanggil dokter Poli Umum. */
+const generalStageInfo: Record<VisitStage, { label: string; note: string }> = {
+    ...stageInfo,
+    WAITING: {
+        label: 'Sudah terdaftar · menunggu dipanggil dokter',
+        note: 'Pendaftaran Anda sudah selesai. Silakan menunggu di ruang tunggu Poli Umum sampai nomor antrean Anda dipanggil.',
+    },
+    IN_PROGRESS: {
+        label: 'Sedang diperiksa dokter',
+        note: 'Anda sedang diperiksa dokter Poli Umum.',
+    },
+    DONE: {
+        label: 'Pemeriksaan selesai',
+        note: 'Pemeriksaan dokter sudah selesai. Silakan menyelesaikan pembayaran dan mengambil obat (bila ada) di Front Office.',
+    },
+};
+
 type QueueProps = {
     visitId: string;
     purpose: 'MCU' | 'GENERAL';
@@ -70,7 +87,8 @@ export default function Queue({ visitId, purpose, queueNumber, visitDate, status
     usePoll(REFRESH_INTERVAL_MS, { only: ['status', 'queueNumber', 'measurements', 'measuredAt'] });
 
     const serviceName = purpose === 'MCU' ? 'Medical Check Up' : 'Pelayanan Umum';
-    const stage = stageInfo[status] ?? stageInfo.WAITING_REGISTRATION;
+    const stages = purpose === 'GENERAL' ? generalStageInfo : stageInfo;
+    const stage = stages[status] ?? stages.WAITING_REGISTRATION;
     const isWaitingRegistration = status === 'WAITING_REGISTRATION';
 
     return (

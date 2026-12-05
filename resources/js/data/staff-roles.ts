@@ -41,9 +41,10 @@ export const staffRoleMap: RoleUnit[] = [
     },
     {
         unit: 'Poli Umum',
-        status: 'Tahap berikutnya',
-        backendRoles: [],
+        status: 'Tersedia',
+        backendRoles: ['DOCTOR'],
         subRoles: [
+            ['Pemeriksaan Pelayanan Umum', 'Anamnesis, pemeriksaan fisik, diagnosis, tindakan & resep untuk pasien Pelayanan Umum (antrean U-). Dikerjakan dokter yang sama dengan Poli MCU.'],
             ['Penanganan Temuan Akut', 'Menangani peserta MCU yang mengalami keluhan akut saat pemeriksaan.'],
             ['Terapi & Rujukan', 'E-resep pengobatan awal sebelum peserta melanjutkan stasiun MCU berikutnya.'],
         ],

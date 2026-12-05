@@ -46,6 +46,7 @@ class HomeController extends Controller
             'stats' => [
                 'registered' => $today->count(),
                 'mcu' => $today->where('purpose', VisitPurpose::Mcu)->count(),
+                'general' => $today->where('purpose', VisitPurpose::General)->count(),
                 'waiting' => $today->where('status', VisitStatus::Waiting)->count(),
                 'waitingVerification' => PatientVisit::query()
                     ->whereDate('visit_date', today())
