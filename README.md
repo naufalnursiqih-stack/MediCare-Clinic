@@ -5,9 +5,11 @@
 - **Portal Pasien**: pasien mendaftar, login, memilih tujuan kunjungan (**Medical Check Up** atau **Pelayanan Umum**), mengisi persetujuan dengan tanda tangan digital, lalu mendapat nomor antrean. Di halaman antrean, pasien bisa melihat hasil antropometri yang diisi Front Office secara langsung (realtime).
 - **CMS Petugas** (`/cms`), dibagi per role:
   - **Super User**: data master (pasien, perusahaan mitra, paket MCU, item pemeriksaan).
-  - **Front Office**: registrasi pasien MCU & Pelayanan Umum, antropometri, antrean dan routing stasiun, rombongan perusahaan, billing.
+  - **Front Office**: registrasi pasien MCU & Pelayanan Umum, antropometri, antrean dan routing stasiun, rombongan perusahaan, billing perusahaan & billing pasien (kwitansi), jadwal kontrol.
   - **Poli MCU**: anamnesa dan pemeriksaan fisik, monitoring stasiun, resume, dan Fit to Work.
   - **Poli Umum** (dokter yang sama dengan Poli MCU): pemeriksaan pasien Pelayanan Umum, yaitu anamnesis, pemeriksaan, diagnosis, tindakan & resep.
+  - **Finance Klinik**: harga & tarif, riwayat perubahan harga, piutang perusahaan, laporan pendapatan.
+  - **Nakes unit penunjang** dan **dokter pembaca** (per `unitCode`): isi hasil, unggah file, dan baca hasil Visus, Lab, Rontgen, Spirometri, Audiometri, EKG, Treadmill.
 
 Data utama (pasien, perusahaan, paket MCU, pemeriksaan, akun) **disimpan di backend MEIDAC API Fase 1** yang terpisah. Aplikasi ini memanggil API tersebut dari sisi server Laravel.
 
@@ -15,6 +17,7 @@ Data utama (pasien, perusahaan, paket MCU, pemeriksaan, akun) **disimpan di back
 
 ## Daftar Isi
 
+0. [Pembaruan 6–9 Desember 2026 — Unit Penunjang, Billing Pasien & Finance](#pembaruan-69-desember-2026--unit-penunjang-billing-pasien--finance)
 0. [Pembaruan 5 Desember 2026 — Pelayanan Umum](#pembaruan-5-desember-2026--pelayanan-umum)
 0. [Pembaruan 4 Desember 2026](#pembaruan-4-desember-2026)
 1. [Teknologi](#teknologi)
@@ -30,6 +33,98 @@ Data utama (pasien, perusahaan, paket MCU, pemeriksaan, akun) **disimpan di back
 11. [Catatan Penting](#catatan-penting)
 12. [Troubleshooting](#troubleshooting)
 13. [Deploy ke Vercel](#deploy-ke-vercel)
+
+---
+
+## Pembaruan 6–9 Desember 2026 — Unit Penunjang, Billing Pasien & Finance
+
+Ringkasan perubahan sejak pembaruan 5 Desember sampai 9 Desember 2026. Semua sudah live di **https://meidac.vercel.app**.
+
+### Alur kunjungan MCU sekarang
+
+```
+Front Office                 Poli MCU (dokter)          Unit penunjang (nakes → dokter pembaca)       Poli MCU
+────────────                 ─────────────────          ───────────────────────────────────────       ────────
+Registrasi + antropometri ─► Pemeriksaan fisik ───────► Nakes memanggil pasien, isi hasil/unggah file ─► Resume &
+Pilih penanggung biaya        (nama dokter tercatat)     → dokter pembaca menilai (Lab, Rontgen, EKG,     Fit to Work
+(perusahaan / bayar sendiri)                               Spiro, Audio, Treadmill). Visus selesai di nakes.
+```
+
+- Stasiun berikutnya **tidak dimulai otomatis**. Pasien menunggu sampai dipanggil nakes unit.
+- Pasien yang **sedang diperiksa di satu unit tidak bisa dipanggil unit lain**. Di antrean unit lain tampil label "Sedang di …".
+
+### Role & dasbor
+
+| Role backend | Dasbor | Isi |
+|---|---|---|
+| `NURSE` + `unitCode` | `/cms/unit/nakes` | Antrean unit sendiri, panggil pasien, isi hasil / unggah foto-PDF, tombol **Simpan & panggil berikutnya** |
+| `DOCTOR` + `unitCode` | `/cms/unit/baca` | Hasil dari nakes yang perlu dibaca, kesimpulan dokter & penanda (Normal / Perhatian / Kritis) |
+| `FINANCE` | `/cms/finance` | Uang masuk, piutang, harga & tarif, laporan pendapatan |
+| Semua role | Beranda masing-masing | Papan pasien hari ini + daftar kontrol; Monitoring Stasiun bisa dibuka semua role |
+
+Satu akun = satu unit (`unitCode`). Super User bisa membuka semua unit.
+
+### Perubahan per bagian
+
+| Bagian | Perubahan |
+|---|---|
+| **Unit penunjang** | Form hasil per unit (Visus, Lab, Rontgen, Spirometri, Audiometri, EKG, Treadmill). File hasil wajib untuk unit yang dibaca dokter (kecuali Lab: lampiran opsional, letaknya di bawah form). File disimpan di database (Neon). Tes narkoba & malaria digabung ke stasiun **Laboratorium**. |
+| **Monitoring Stasiun** | Kolom **Pemeriksaan Fisik** sebelum Visus: status pemeriksaan dokter Poli MCU + **nama dokter** yang memeriksa. Bisa dibuka semua role. |
+| **Billing Pasien** (`/cms/front-office/billing/pasien`) | Tab *Bayar sendiri · belum dibayar*, *Bayar sendiri · lunas*, *Ditanggung perusahaan*, *Semua*. Terima pembayaran (Tunai, Debit, Transfer, QRIS) → kwitansi bernomor. Pasien yang terkait perusahaan punya tombol **Alihkan ke invoice perusahaan / Alihkan ke bayar sendiri** (MCU, Kontrol, Pelayanan Umum). Harga paket MCU ikut menyesuaikan. Tidak bisa dialihkan setelah dibayar atau masuk invoice. |
+| **Pendaftaran FO** | Opsi **Bayar sendiri** untuk karyawan yang mengambil paket MCU pribadi (2 paket = 2 kunjungan terpisah). Tombol **Simpan & ukur berikutnya** di antropometri. |
+| **Invoice perusahaan** | Tabel **Rincian pasien**: tanggal, nama, jenis (MCU / Kontrol / Pelayanan Umum), paket/tujuan, status treadmill, harga. Kunjungan Kontrol karyawan ikut ditagihkan. |
+| **Paket MCU** | Pilihan **Paket untuk: Umum / Khusus [perusahaan]**. Paket khusus otomatis masuk kontrak perusahaan itu dan tidak tampil untuk perusahaan lain maupun pasien perorangan. Tanda *Paket umum/perorangan*, tambahan Treadmill per paket, Visus sebagai item checklist, **hapus paket** (diarsipkan). |
+| **Pemeriksaan Poli MCU** | Visus jauh berisi isian **Kanan / Kiri / Kacamata**. Peringatan bila pasien sedang di unit lain. |
+| **Kontrol pasien** | Jadwal kontrol dari beranda, check-in menjadi antrean `K-001`, pengingat kontrol besok. |
+| **Finance** | Harga & tarif (paket, harga perusahaan, treadmill, tarif konsultasi) dengan alasan wajib, **Riwayat Perubahan Harga**, **Piutang** per umur, **Laporan Pendapatan** + unduh CSV. |
+| **Sidebar** | Titik merah pada menu yang punya data baru sejak terakhir dibuka. |
+| **Tampilan HP** | Header, kartu, tabel, form unit (kartu per item Lab), tombol kirim, dan daftar antrean dibuat lebih ringkas. |
+
+### Perubahan database
+
+Semua migrasi di bawah **sudah dijalankan di Neon**. Untuk database lokal cukup `php artisan migrate`.
+
+| Migrasi | Isi |
+|---|---|
+| `2026_12_05_221808_merge_narcotics_and_malaria_stations_into_laboratory` | Stasiun narkoba & malaria digabung ke Laboratorium |
+| `2026_12_05_225244_create_mcu_package_addons_table` | Pengaturan tambahan per paket (treadmill, visus) |
+| `2026_12_05_225245_add_visus_to_patient_visits_table` | Visus per kunjungan |
+| `2026_12_07_200304_create_archived_mcu_packages_table` | Paket yang dihapus dari CMS |
+| `2026_12_07_210406_add_payment_to_patient_visits_table` | Pembayaran pasien & nomor kwitansi |
+| `2026_12_08_165741_create_control_schedules_table` | Jadwal kontrol |
+| `2026_12_08_172547_create_price_change_logs_table` | Riwayat perubahan harga |
+| `2026_12_08_172548_create_clinic_settings_table` | Pengaturan klinik (tarif konsultasi) |
+| `2026_12_08_204235_add_is_general_to_mcu_package_addons_table` | Tanda paket umum/perorangan |
+| `2026_12_08_211130_add_unit_results_to_visit_stations_table` | Isian nakes & bacaan dokter per stasiun |
+| `2026_12_08_211131_create_station_attachments_table` | File hasil unit (foto/PDF) |
+| `2026_12_08_233601_add_is_self_pay_to_patient_visits_table` | Penanggung biaya pilihan petugas (`null` = bawaan jenis kunjungan) |
+| `2026_12_08_233924_add_owner_company_to_mcu_package_addons_table` | Pemilik paket khusus perusahaan |
+
+### Aturan penagihan
+
+| Jenis kunjungan | Bawaan pasien tanpa perusahaan | Bawaan karyawan perusahaan | Bisa dialihkan |
+|---|---|---|---|
+| MCU | Bayar sendiri (harga umum) | Invoice perusahaan (harga kontrak) | ✔ |
+| Kontrol | Bayar sendiri | Invoice perusahaan | ✔ |
+| Pelayanan Umum | Bayar sendiri | Bayar sendiri | ✔ (ke invoice perusahaan) |
+
+### File baru yang penting
+
+| File | Fungsi |
+|---|---|
+| `app/Http/Controllers/Cms/Units/*` | Dasbor nakes, dokter pembaca, lampiran file |
+| `app/Services/Mcu/UnitResultForms.php` | Isian, validasi & ringkasan hasil per unit |
+| `app/Support/StaffAccess.php` | Pemetaan role + `unitCode` ke menu CMS |
+| `app/Http/Controllers/Cms/FrontOffice/PatientBillingController.php` | Billing pasien, kwitansi, alih penanggung |
+| `app/Http/Controllers/Cms/Finance/*` | Beranda Finance, harga, riwayat harga, piutang, laporan |
+| `app/Services/Clinic/PatientBoard.php` | Papan pasien & kontrol di beranda semua role |
+| `app/Http/Controllers/Cms/ControlScheduleController.php` | Jadwal & check-in kontrol |
+| `tests/Feature/UnitDashboardTest.php`, `BillingDetailTest.php`, `FinanceTest.php` | Test alur unit, billing, finance |
+
+### Status pengujian
+
+- **143 test otomatis lulus**, TypeScript bersih, `npm run build` berhasil.
+- Dicoba di browser lokal dengan API tiruan: monitoring (kolom Pemeriksaan Fisik + nama dokter), kunci pasien antar unit, simpan & panggil berikutnya, alih penanggung biaya (MCU & Pelayanan Umum), paket khusus perusahaan, dan tampilan HP (375 px).
 
 ---
 
@@ -418,12 +513,21 @@ Belum ada akun pasien bawaan. Ada dua cara membuatnya:
 | `/cms/front-office/antrian` | Antrean & routing stasiun, filter MCU / Umum, tombol **Ukur** antropometri |
 | `/cms/front-office/rombongan` | Rombongan MCU perusahaan (unggah CSV, check-in) |
 | `/cms/front-office/billing` | Billing perusahaan (invoice, tandai lunas) |
+| `/cms/front-office/billing/pasien` | Billing pasien: terima bayar, kwitansi, alihkan penanggung (bayar sendiri ↔ invoice perusahaan) |
+| `/cms/kontrol/pasien` | Daftar & check-in jadwal kontrol pasien |
 | `/cms/poli-mcu` | Beranda Poli MCU |
 | `/cms/poli-mcu/pemeriksaan` | Anamnesa & pemeriksaan fisik |
-| `/cms/poli-mcu/monitoring` | Monitoring & hasil per stasiun |
+| `/cms/poli-mcu/monitoring` | Monitoring stasiun (semua role): Pemeriksaan Fisik + nama dokter, status tiap unit |
 | `/cms/poli-mcu/resume` | Resume & Fit to Work, sertifikat |
 | `/cms/poli-umum` | Beranda & antrean Poli Umum |
 | `/cms/poli-umum/pemeriksaan/{id}` | Pemeriksaan dokter Poli Umum (anamnesis, diagnosis, tindakan, resep) |
+| `/cms/unit/nakes` | Dasbor nakes unit penunjang: panggil pasien, isi hasil, unggah file |
+| `/cms/unit/baca` | Dasbor dokter pembaca: baca & simpulkan hasil unit |
+| `/cms/finance` | Beranda Finance Klinik |
+| `/cms/finance/harga` | Harga paket, harga perusahaan, treadmill, tarif konsultasi |
+| `/cms/finance/riwayat-harga` | Riwayat perubahan harga |
+| `/cms/finance/piutang` | Piutang perusahaan per umur |
+| `/cms/finance/laporan` | Laporan pendapatan bulanan + unduh CSV |
 
 Daftar lengkap route bisa dilihat dengan:
 
