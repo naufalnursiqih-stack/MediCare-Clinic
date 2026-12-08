@@ -1,6 +1,8 @@
 import { createInertiaApp } from '@inertiajs/react';
 import { createRoot } from 'react-dom/client';
 
+import ErrorBoundary from '@/components/error-boundary';
+
 const DEFAULT_TITLE = 'MEIDAC | Portal Pasien';
 
 createInertiaApp({
@@ -20,7 +22,11 @@ createInertiaApp({
 
     setup({ el, App, props }) {
         if (el) {
-            createRoot(el).render(<App {...props} />);
+            createRoot(el).render(
+                <ErrorBoundary>
+                    <App {...props} />
+                </ErrorBoundary>,
+            );
         }
     },
 

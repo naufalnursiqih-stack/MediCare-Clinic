@@ -3,7 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Http\Controllers\Concerns\FindsPatientVisit;
-use App\Services\Mcu\Anthropometry;
+use App\Services\Mcu\PatientJourney;
 use App\Services\Meidac\CurrentPatient;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -14,11 +14,11 @@ class QueueController extends Controller
 {
     use FindsPatientVisit;
 
-    public function __construct(private readonly CurrentPatient $patient) {}
+    public function __construct(private readonly CurrentPatient $patient, private readonly PatientJourney $journey) {}
 
     /**
-     * Halaman informasi antrean setelah persetujuan selesai, termasuk hasil antropometri
-     * yang diisi Front Office (halaman memuat ulang data ini secara berkala).
+     * Halaman informasi antrean setelah persetujuan selesai, berisi tahapan langkah pasien
+     * (halaman memuat ulang data ini secara berkala).
      */
     public function __invoke(Request $request): Response|RedirectResponse
     {
@@ -34,9 +34,7 @@ class QueueController extends Controller
             'queueNumber' => $visit->queue_number,
             'status' => $visit->status->value,
             'visitDate' => $visit->visit_date->toDateString(),
-            'gender' => $visit->gender,
-            'measurements' => Anthropometry::summaryOf($visit->examination),
-            'measuredAt' => $visit->examination?->measured_at?->toIso8601String(),
+            'steps' => $this->journey->stepsFor($visit),
         ]);
     }
 }

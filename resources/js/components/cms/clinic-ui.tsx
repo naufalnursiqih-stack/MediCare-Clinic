@@ -8,14 +8,14 @@ import type { FitStatus, ResultFlag, VisitPurpose, VisitStation, VisitStatus } f
 /** Kartu angka ringkasan di beranda. */
 export function StatCard({ icon: Icon, label, value, hint }: { icon: LucideIcon; label: string; value: ReactNode; hint?: ReactNode }) {
     return (
-        <div className="rounded-2xl border border-line bg-white p-5 shadow-sm">
-            <div className="flex items-center gap-2 text-sm text-slate-500">
-                <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary-soft text-primary">
-                    <Icon size={17} />
+        <div className="min-w-0 rounded-xl border border-line bg-white p-3 shadow-sm sm:rounded-2xl sm:p-5">
+            <div className="flex items-center gap-2 text-xs leading-tight text-slate-500 sm:text-sm">
+                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-primary-soft text-primary sm:h-8 sm:w-8">
+                    <Icon size={16} />
                 </span>
                 {label}
             </div>
-            <p className="mt-3 text-3xl font-bold tracking-tight text-navy">{value}</p>
+            <p className="mt-2 text-lg font-bold tracking-tight break-words text-navy sm:mt-3 sm:text-3xl">{value}</p>
             {hint && <p className="mt-1 text-xs text-slate-500">{hint}</p>}
         </div>
     );
@@ -81,6 +81,7 @@ export function StationChips({ stations }: { stations: VisitStation[] }) {
                         'inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-semibold',
                         station.status === 'DONE' && 'bg-emerald-50 text-emerald-700',
                         station.status === 'IN_PROGRESS' && 'bg-amber-100 text-amber-800',
+                        station.status === 'AWAITING_READING' && 'bg-sky-100 text-sky-800',
                         station.status === 'WAITING' && 'bg-slate-100 text-slate-500',
                     )}
                 >
@@ -117,14 +118,14 @@ export function AutoBox({ rows, className }: { rows: [string, ReactNode][]; clas
 /** Tombol pilihan tunggal berderet (segmented control). */
 export function Segmented<T extends string>({ value, options, onChange, size = 'md' }: { value: T; options: { value: T; label: string }[]; onChange: (value: T) => void; size?: 'sm' | 'md' }) {
     return (
-        <div className="inline-flex flex-wrap rounded-xl border border-line bg-surface p-1">
+        <div className="inline-flex max-w-full overflow-x-auto rounded-xl border border-line bg-surface p-1 [scrollbar-width:none]">
             {options.map((option) => (
                 <button
                     key={option.value}
                     type="button"
                     onClick={() => onChange(option.value)}
                     className={cn(
-                        'rounded-lg font-semibold transition',
+                        'shrink-0 rounded-lg font-semibold whitespace-nowrap transition',
                         size === 'sm' ? 'px-2.5 py-1 text-xs' : 'px-3.5 py-1.5 text-sm',
                         value === option.value ? 'bg-white text-primary shadow-sm' : 'text-slate-500 hover:text-navy',
                     )}

@@ -11,10 +11,12 @@ import type { McuPackage, Paginated } from '@/types/api';
 
 type McuPackageIndexProps = {
     packages: Paginated<McuPackage>;
+    /** Paket khusus perusahaan: id paket → nama perusahaan pemilik. */
+    owners: Record<string, string>;
     filters: Record<string, string>;
 };
 
-export default function McuPackageIndex({ packages, filters }: McuPackageIndexProps) {
+export default function McuPackageIndex({ packages, owners, filters }: McuPackageIndexProps) {
     const isManager = canManage(usePage().props.auth.cms?.role);
 
     return (
@@ -52,7 +54,17 @@ export default function McuPackageIndex({ packages, filters }: McuPackageIndexPr
                     rowKey={(row) => row.id}
                     columns={[
                         { label: 'Kode', render: (row) => <span className="font-mono text-xs">{row.code}</span> },
-                        { label: 'Nama Paket', render: (row) => <span className="font-semibold text-navy">{row.name}</span> },
+                        {
+                            label: 'Nama Paket',
+                            render: (row) => (
+                                <>
+                                    <p className="font-semibold text-navy">{row.name}</p>
+                                    <p className={owners[String(row.id)] ? 'text-xs font-semibold text-sky-700' : 'text-xs text-slate-500'}>
+                                        {owners[String(row.id)] ? `Khusus ${owners[String(row.id)]}` : 'Umum'}
+                                    </p>
+                                </>
+                            ),
+                        },
                         { label: 'Harga', render: (row) => formatCurrency(row.price) },
                         { label: 'Item', render: (row) => row.examinationsCount ?? '-' },
                         { label: 'Versi', render: (row) => (row.version ? `v${row.version}` : '-') },

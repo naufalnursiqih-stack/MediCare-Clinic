@@ -49,11 +49,13 @@ export default function Slip({ visit }: { visit: Visit }) {
                         <p className="mt-2 inline-flex rounded-full bg-primary-soft px-3 py-1 text-xs font-semibold text-primary">
                             MCU {visit.mcuTypeLabel} · {visit.packageName}
                             {visit.includesTreadmill && ' + Treadmill'}
+                            {visit.includesVisus && ' + Visus'}
                         </p>
                         {visit.totalPrice !== null && (
                             <p className="mt-1 text-xs text-slate-500">
                                 Total {formatCurrency(visit.totalPrice)}
                                 {visit.treadmillPrice !== null && ` (treadmill ${formatCurrency(visit.treadmillPrice)})`}
+                                {visit.visusPrice !== null && ` (visus ${formatCurrency(visit.visusPrice)})`}
                             </p>
                         )}
                     </>

@@ -32,7 +32,7 @@ class ExaminationForm
     /**
      * Semua bagian formulir, disaring menurut jenis kelamin peserta.
      *
-     * @return array<int, array{key: string, title: string, group: string, optional: bool, note: string|null, items: array<int, array{key: string, label: string, options: array<int, string>, normal: string|null, sides: bool, optional: bool}>}>
+     * @return array<int, array{key: string, title: string, group: string, optional: bool, note: string|null, items: array<int, array{key: string, label: string, options: array<int, string>, normal: string|null, sides: bool, optional: bool, acuity: bool}>}>
      */
     public function sections(?string $gender = null): array
     {
@@ -89,6 +89,12 @@ class ExaminationForm
             $rules["{$prefix}.value"] = [$item['optional'] ? 'nullable' : 'required', Rule::in($item['options'])];
             $rules["{$prefix}.side"] = ['nullable', Rule::in(self::SIDES)];
             $rules["{$prefix}.note"] = ['nullable', 'string', 'max:255'];
+
+            if ($item['acuity']) {
+                $rules["{$prefix}.right"] = ['nullable', 'string', 'max:20'];
+                $rules["{$prefix}.left"] = ['nullable', 'string', 'max:20'];
+                $rules["{$prefix}.glasses"] = ['nullable', Rule::in(self::CHOICES['yesno']['options'])];
+            }
         }
 
         return $rules;
@@ -111,9 +117,10 @@ class ExaminationForm
 
     /**
      * Rapikan jawaban tervalidasi: hanya item yang dikenal, sisi & keterangan hanya untuk jawaban tidak normal.
+     * Item ketajaman (visus jauh) menyimpan nilai kanan/kiri & kacamata, baik normal maupun kelainan.
      *
      * @param  array<string, mixed>  $answers  jawaban dengan kunci input (titik diganti "__")
-     * @return array<string, array{value: string|null, side: string|null, note: string|null}>
+     * @return array<string, array{value: string|null, side: string|null, note: string|null, right?: string|null, left?: string|null, glasses?: string|null}>
      */
     public function normalize(array $answers, string $group, ?string $gender): array
     {
@@ -126,9 +133,15 @@ class ExaminationForm
 
             $normalized[$key] = [
                 'value' => $value,
-                'side' => $isAbnormal && $item['sides'] ? ($answer['side'] ?? null) : null,
+                'side' => $isAbnormal && $item['sides'] && ! $item['acuity'] ? ($answer['side'] ?? null) : null,
                 'note' => $isAbnormal ? (trim((string) ($answer['note'] ?? '')) ?: null) : null,
             ];
+
+            if ($item['acuity']) {
+                foreach (['right', 'left', 'glasses'] as $field) {
+                    $normalized[$key][$field] = $value !== null ? (trim((string) ($answer[$field] ?? '')) ?: null) : null;
+                }
+            }
         }
 
         return $normalized;
@@ -156,10 +169,29 @@ class ExaminationForm
             $title = $sections[explode('.', $key)[0]]['title'];
             $findings["{$title} · {$item['label']}"] = $value
                 .(! empty($answer['side']) ? " ({$answer['side']})" : '')
+                .(($acuity = self::acuityText($answer)) !== '' ? " ({$acuity})" : '')
                 .(! empty($answer['note']) ? " – {$answer['note']}" : '');
         }
 
         return $findings;
+    }
+
+    /**
+     * Ringkasan ketajaman penglihatan, contoh: "Kanan 6/12, Kiri 6/9, berkacamata".
+     *
+     * @param  array<string, mixed>  $answer
+     */
+    public static function acuityText(array $answer): string
+    {
+        return collect([
+            ! empty($answer['right']) ? "Kanan {$answer['right']}" : null,
+            ! empty($answer['left']) ? "Kiri {$answer['left']}" : null,
+            match ($answer['glasses'] ?? null) {
+                'Ya' => 'berkacamata',
+                'Tidak' => 'tanpa kacamata',
+                default => null,
+            },
+        ])->filter()->implode(', ');
     }
 
     /**
@@ -186,7 +218,7 @@ class ExaminationForm
     }
 
     /**
-     * @return array<string, array{key: string, label: string, options: array<int, string>, normal: string|null, sides: bool, optional: bool}>
+     * @return array<string, array{key: string, label: string, options: array<int, string>, normal: string|null, sides: bool, optional: bool, acuity: bool}>
      */
     private function items(string $group, ?string $gender): array
     {
@@ -198,7 +230,7 @@ class ExaminationForm
     }
 
     /**
-     * @return array<int, array{key: string, title: string, group: string, optional: bool, note: string|null, items: array<int, array{key: string, label: string, options: array<int, string>, normal: string|null, sides: bool, optional: bool, gender: string|null}>}>
+     * @return array<int, array{key: string, title: string, group: string, optional: bool, note: string|null, items: array<int, array{key: string, label: string, options: array<int, string>, normal: string|null, sides: bool, optional: bool, acuity: bool, gender: string|null}>}>
      */
     private function definition(): array
     {
@@ -280,7 +312,7 @@ class ExaminationForm
                 $this->item('anemis', 'Anemis'),
                 $this->item('pupil', 'Pupil', 'normal', sides: true),
                 $this->item('buta_warna', 'Buta warna', ['Tidak Ada', 'Parsial', 'Total'], optional: true),
-                $this->item('visus_jauh', 'Visus jauh', 'normal', sides: true, optional: true),
+                $this->item('visus_jauh', 'Visus jauh', 'normal', sides: true, optional: true, acuity: true),
                 $this->item('visus_dekat', 'Visus dekat', 'normal', sides: true, optional: true),
                 $this->item('lapang_pandang', 'Lapang pandang', 'normal', sides: true, optional: true),
             ], note: 'Visus, buta warna, dan lapang pandang opsional — sudah diperiksa di stasiun Poli Mata.'),
@@ -383,13 +415,14 @@ class ExaminationForm
     /**
      * @param  string|array<int, string>  $choice  nama pilihan baku (presence|yesno|normal) atau daftar pilihan sendiri
      * @param  string|null|false  $normal  nilai normal; false = pilihan pertama, null = tidak ada nilai normal (mis. habitus)
-     * @return array{key: string, label: string, options: array<int, string>, normal: string|null, sides: bool, optional: bool, gender: string|null}
+     * @param  bool  $acuity  isian ketajaman kanan/kiri & kacamata (visus jauh)
+     * @return array{key: string, label: string, options: array<int, string>, normal: string|null, sides: bool, optional: bool, acuity: bool, gender: string|null}
      */
-    private function item(string $key, string $label, string|array $choice = 'presence', bool $sides = false, bool $optional = false, ?string $gender = null, string|null|false $normal = false): array
+    private function item(string $key, string $label, string|array $choice = 'presence', bool $sides = false, bool $optional = false, ?string $gender = null, string|null|false $normal = false, bool $acuity = false): array
     {
         $options = is_array($choice) ? $choice : self::CHOICES[$choice]['options'];
         $normal = $normal === false ? (is_array($choice) ? $choice[0] : self::CHOICES[$choice]['normal']) : $normal;
 
-        return compact('key', 'label', 'options', 'normal', 'sides', 'optional', 'gender');
+        return compact('key', 'label', 'options', 'normal', 'sides', 'optional', 'acuity', 'gender');
     }
 }

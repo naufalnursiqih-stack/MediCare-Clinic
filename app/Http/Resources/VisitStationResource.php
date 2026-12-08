@@ -24,6 +24,7 @@ class VisitStationResource extends JsonResource
             'result' => $this->result,
             'flag' => $this->flag?->value,
             'recordedBy' => $this->recorded_by,
+            'performedBy' => $this->performed_by,
             'startedAt' => $this->started_at?->toIso8601String(),
             'finishedAt' => $this->finished_at?->toIso8601String(),
         ];

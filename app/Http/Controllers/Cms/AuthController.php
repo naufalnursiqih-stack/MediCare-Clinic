@@ -9,6 +9,7 @@ use App\Services\Meidac\MeidacApi;
 use App\Services\Meidac\MeidacApiException;
 use App\Support\ApiSession;
 use App\Support\SafeRedirect;
+use App\Support\StaffAccess;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
@@ -44,11 +45,32 @@ class AuthController extends Controller
         $login = LoginResult::fromResponse($response, ['user', 'cmsUser', 'account']);
 
         $this->session->login('cms', $login->token, $login->user);
+        $this->session->updateUser('cms', $this->withUnitCode($login->user));
         Inertia::flash('success', $response->message ?: 'Login berhasil.');
 
-        $role = StaffRole::fromBackendRole($login->user['role'] ?? null) ?? StaffRole::SuperUser;
+        $role = (new StaffAccess($this->session))->role() ?? StaffRole::SuperUser;
 
         return SafeRedirect::intended(SafeRedirect::CMS, route($role->homeRoute()), $role);
+    }
+
+    /**
+     * Unit akun (unitCode) menentukan dasbor NURSE & DOCTOR unit penunjang. Bila respons login
+     * tidak memuatnya, dilengkapi dari GET auth/cms/me.
+     *
+     * @param  array<string, mixed>  $user
+     * @return array<string, mixed>
+     */
+    private function withUnitCode(array $user): array
+    {
+        $role = is_array($user['role'] ?? null) ? ($user['role']['code'] ?? $user['role']['name'] ?? null) : ($user['role'] ?? null);
+
+        if (array_key_exists('unitCode', $user) || ! in_array(strtoupper((string) $role), ['NURSE', 'DOCTOR'], true)) {
+            return $user;
+        }
+
+        $account = rescue(fn () => $this->api->as('cms')->get('auth/cms/me')->array(), [], false);
+
+        return array_key_exists('unitCode', $account) ? [...$user, 'unitCode' => $account['unitCode'], 'unitName' => $account['unitName'] ?? null] : $user;
     }
 
     /**

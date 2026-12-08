@@ -1,6 +1,7 @@
 import { Link, useForm } from '@inertiajs/react';
 import type { FormEvent } from 'react';
 
+import CodeField, { isCodeUsed } from '@/components/cms/code-field';
 import { Panel } from '@/components/cms/ui';
 import FormField from '@/components/form/form-field';
 import { inputClass } from '@/components/form/input-styles';
@@ -10,10 +11,13 @@ import type { Company } from '@/types/api';
 
 type CompanyFormProps = {
     company: Company | null;
+    /** Kode otomatis untuk perusahaan baru (melanjutkan pola kode yang ada). */
+    suggestedCode: string | null;
+    /** Kode yang sudah dipakai perusahaan lain. */
+    usedCodes: string[];
 };
 
 type TextFieldName =
-    | 'code'
     | 'name'
     | 'phone'
     | 'contactEmail'
@@ -24,11 +28,11 @@ type TextFieldName =
     | 'cooperationEndDate';
 
 /** Tambah (POST) / ubah (PATCH) perusahaan. */
-export default function CompanyForm({ company }: CompanyFormProps) {
+export default function CompanyForm({ company, suggestedCode, usedCodes }: CompanyFormProps) {
     const isEdit = company !== null;
 
     const form = useForm({
-        code: company?.code ?? '',
+        code: company?.code ?? suggestedCode ?? '',
         name: company?.name ?? '',
         address: company?.address ?? '',
         phone: company?.phone ?? '',
@@ -70,7 +74,14 @@ export default function CompanyForm({ company }: CompanyFormProps) {
             <form onSubmit={handleSubmit} className="max-w-4xl space-y-6">
                 <Panel title="Profil Perusahaan" className="space-y-5">
                     <div className="grid gap-5 sm:grid-cols-2">
-                        {text('code', 'Kode Perusahaan')}
+                        <CodeField
+                            label="Kode Perusahaan"
+                            value={form.data.code}
+                            onChange={(value) => form.setData('code', value)}
+                            error={form.errors.code}
+                            suggestedCode={suggestedCode}
+                            usedCodes={usedCodes}
+                        />
                         {text('name', 'Nama Perusahaan')}
                         {text('phone', 'Telepon')}
                         {text('contactEmail', 'Email Kontak', 'email')}
@@ -134,7 +145,7 @@ export default function CompanyForm({ company }: CompanyFormProps) {
                 </Panel>
 
                 <div className="flex gap-3">
-                    <button type="submit" disabled={form.processing} className={buttonClass.primary}>
+                    <button type="submit" disabled={form.processing || isCodeUsed(form.data.code, usedCodes)} className={buttonClass.primary}>
                         {form.processing ? 'Menyimpan...' : 'Simpan'}
                     </button>
                     <Link href={isEdit ? `/cms/companies/${company.id}` : '/cms/companies'} className={buttonClass.secondary}>

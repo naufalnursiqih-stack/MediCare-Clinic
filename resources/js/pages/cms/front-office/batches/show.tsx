@@ -104,7 +104,7 @@ export default function BatchShow({ batch, participants }: BatchShowProps) {
                 </div>
             )}
 
-            <div className="mb-6 grid gap-4 sm:grid-cols-3">
+            <div className="mb-4 grid grid-cols-3 gap-2 sm:mb-6 sm:gap-4">
                 <AutoBox rows={[['Peserta', batch.total]]} />
                 <AutoBox rows={[['Hadir', batch.arrived]]} />
                 <AutoBox rows={[['Belum datang', batch.total - batch.arrived]]} />

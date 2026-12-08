@@ -58,7 +58,7 @@ class McuExamination extends Model
             'physical_findings' => 'array',
             'physical_exam' => 'array',
             'odontogram' => 'array',
-            'control_date' => 'date',
+            'control_date' => 'date:Y-m-d',
             'examined_at' => 'datetime',
         ];
     }

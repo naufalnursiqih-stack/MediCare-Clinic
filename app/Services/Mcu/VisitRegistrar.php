@@ -7,6 +7,8 @@ use App\Enums\McuType;
 use App\Enums\StationStatus;
 use App\Enums\VisitPurpose;
 use App\Enums\VisitStatus;
+use App\Models\ClinicSetting;
+use App\Models\McuPackageAddon;
 use App\Models\PatientVisit;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -91,7 +93,11 @@ class VisitRegistrar
 
         $this->applyPackage($visit, $data);
         $stations = $this->packages->stationsFor((int) $visit->mcu_package_id);
-        $this->applyTreadmill($visit, $data['include_treadmill'] ?? null, $stations);
+        $addonPrices = McuPackageAddon::pricesFor((int) $visit->mcu_package_id);
+        $this->applyTreadmill($visit, $data['include_treadmill'] ?? null, $stations, $addonPrices['treadmill']);
+        // Visus bagian dari isi paket (tanpa biaya tambahan); stasiunnya sudah ada di rute paket.
+        $visit->includes_visus = in_array(McuStation::Eye, $stations, true);
+        $visit->visus_price = null;
 
         $visit->assignQueueNumber();
         $visit->save();
@@ -115,7 +121,7 @@ class VisitRegistrar
         $visit->destination_poli = 'Poli Umum';
         $visit->registered_at = now();
         $visit->complaint = $data['complaint'] ?? $visit->complaint;
-        $visit->consultation_fee = (string) config('clinic.general_consultation_fee');
+        $visit->consultation_fee = (string) ClinicSetting::consultationFee();
         $visit->fill([
             'mcu_type' => null,
             'mcu_package_id' => null,
@@ -123,6 +129,8 @@ class VisitRegistrar
             'package_price' => null,
             'includes_treadmill' => false,
             'treadmill_price' => null,
+            'includes_visus' => false,
+            'visus_price' => null,
         ]);
 
         $visit->assignQueueNumber();
@@ -141,7 +149,8 @@ class VisitRegistrar
      */
     private function applyPackage(PatientVisit $visit, array $data): void
     {
-        $package = $this->packages->find((int) ($data['mcu_package_id'] ?? 0), $visit->company_id);
+        // Karyawan yang membayar sendiri memakai harga umum, bukan harga kontrak perusahaan.
+        $package = $this->packages->find((int) ($data['mcu_package_id'] ?? 0), $visit->is_self_pay ? null : $visit->company_id);
 
         if ($package === null) {
             throw ValidationException::withMessages(['mcu_package_id' => 'Paket MCU tidak ditemukan atau tidak aktif.']);
@@ -159,18 +168,18 @@ class VisitRegistrar
 
     /**
      * Tambahan treadmill: bila tidak dipilih petugas, mengikuti umur peserta.
+     * Harga mengikuti pengaturan paket; paket yang tidak menyediakan treadmill tidak bisa ditambah.
      * Paket yang sudah berisi treadmill tidak dikenai biaya tambahan.
      *
      * @param  array<int, McuStation>  $stations
      */
-    private function applyTreadmill(PatientVisit $visit, ?bool $include, array $stations): void
+    private function applyTreadmill(PatientVisit $visit, ?bool $include, array $stations, ?float $price): void
     {
         $includedInPackage = in_array(McuStation::Treadmill, $stations, true);
+        $isAdded = ! $includedInPackage && $price !== null && ($include ?? self::suggestsTreadmill($visit->birth_date));
 
-        $visit->includes_treadmill = $includedInPackage || ($include ?? self::suggestsTreadmill($visit->birth_date));
-        $visit->treadmill_price = $visit->includes_treadmill && ! $includedInPackage
-            ? (string) config('clinic.treadmill_price')
-            : null;
+        $visit->includes_treadmill = $includedInPackage || $isAdded;
+        $visit->treadmill_price = $isAdded ? (string) $price : null;
     }
 
     /**

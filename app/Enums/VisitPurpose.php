@@ -21,6 +21,16 @@ enum VisitPurpose: string
         };
     }
 
+    /**
+     * Kunjungan yang diperiksa dokter Poli Umum: Pelayanan Umum dan Kontrol.
+     *
+     * @return array<int, self>
+     */
+    public static function seenByGeneralDoctor(): array
+    {
+        return [self::General, self::Control];
+    }
+
     public function queuePrefix(): string
     {
         return match ($this) {

@@ -49,6 +49,8 @@ class VisitResource extends JsonResource
             'packagePrice' => $this->package_price !== null ? (float) $this->package_price : null,
             'includesTreadmill' => $this->includes_treadmill,
             'treadmillPrice' => $this->treadmill_price !== null ? (float) $this->treadmill_price : null,
+            'includesVisus' => $this->includes_visus,
+            'visusPrice' => $this->visus_price !== null ? (float) $this->visus_price : null,
             'consultationFee' => $this->consultation_fee !== null ? (float) $this->consultation_fee : null,
             'totalPrice' => $this->totalPrice(),
             'hasMeasurements' => $this->whenLoaded('examination', fn () => (bool) $this->examination?->hasMeasurements()),

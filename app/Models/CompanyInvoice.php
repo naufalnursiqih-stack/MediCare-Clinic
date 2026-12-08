@@ -38,9 +38,9 @@ class CompanyInvoice extends Model
             'lines' => 'array',
             'total' => 'decimal:2',
             'status' => InvoiceStatus::class,
-            'issued_at' => 'date',
-            'due_at' => 'date',
-            'paid_at' => 'date',
+            'issued_at' => 'date:Y-m-d',
+            'due_at' => 'date:Y-m-d',
+            'paid_at' => 'date:Y-m-d',
         ];
     }
 

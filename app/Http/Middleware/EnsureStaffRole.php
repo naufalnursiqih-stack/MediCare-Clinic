@@ -3,7 +3,7 @@
 namespace App\Http\Middleware;
 
 use App\Enums\StaffRole;
-use App\Support\ApiSession;
+use App\Support\StaffAccess;
 use Closure;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
@@ -16,11 +16,11 @@ use Symfony\Component\HttpFoundation\Response;
  */
 class EnsureStaffRole
 {
-    public function __construct(private readonly ApiSession $session) {}
+    public function __construct(private readonly StaffAccess $staff) {}
 
     public function handle(Request $request, Closure $next, string ...$areas): Response
     {
-        $role = StaffRole::fromBackendRole($this->session->user('cms')['role'] ?? null);
+        $role = $this->staff->role();
 
         abort_if($role === null, 403, 'Role akun Anda belum dipetakan ke menu CMS. Hubungi Super User.');
 

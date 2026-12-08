@@ -34,7 +34,7 @@ class RedirectFallbackTest extends TestCase
     {
         $this->fakeCmsLogin('REGISTRATION');
 
-        $this->get('/cms/poli-mcu/monitoring')->assertRedirect('/cms/login');
+        $this->get('/cms/poli-mcu/resume')->assertRedirect('/cms/login');
 
         $this->post('/cms/login', $this->credentials())->assertRedirect('/cms/front-office');
     }

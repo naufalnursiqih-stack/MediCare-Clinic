@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Cms\PoliMcu;
 
 use App\Enums\McuStation;
 use App\Enums\ResultFlag;
+use App\Enums\StaffRole;
 use App\Enums\StationStatus;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\VisitResource;
@@ -11,6 +12,7 @@ use App\Models\PatientVisit;
 use App\Models\VisitStation;
 use App\Services\Mcu\McuQueue;
 use App\Support\ApiSession;
+use App\Support\StaffAccess;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -18,18 +20,20 @@ use Inertia\Inertia;
 use Inertia\Response;
 
 /**
- * Monitoring stasiun (file role): status penyelesaian peserta di tiap unit
- * (Lab, Rontgen, Spiro, Audio, EKG/Treadmill).
+ * Monitoring stasiun (semua role): status penyelesaian peserta — Pemeriksaan Fisik (dokter Poli MCU, beserta
+ * nama dokternya), lalu tiap unit penunjang (Visus, Lab, Rontgen, Spiro, Audio, EKG, Treadmill).
  *
- * Selama role unit (Lab, Radiologi, dll.) belum dibuat, koordinator Poli MCU
- * dapat mencatat ringkasan hasil stasiun dari sini.
+ * Halaman ini bisa dibuka semua role dan diperbarui otomatis. Hanya Poli MCU yang mencatat ringkasan hasil stasiun.
  */
 class MonitoringController extends Controller
 {
-    public function index(McuQueue $queue): Response
+    public function index(McuQueue $queue, ApiSession $session): Response
     {
+        $role = app(StaffAccess::class)->role();
+
         $visits = $queue->today();
         $usedStations = collect(McuStation::cases())
+            ->reject(fn (McuStation $station) => $station === McuStation::Physical)
             ->filter(fn (McuStation $station) => $visits->contains(fn (PatientVisit $visit) => $visit->stations->contains('station', $station)))
             ->values();
 
@@ -37,6 +41,7 @@ class MonitoringController extends Controller
             'visits' => VisitResource::collection($visits),
             'stations' => $usedStations->map(fn (McuStation $station) => $station->toArray()),
             'readyCount' => $queue->readyForResume($visits)->count(),
+            'canRecord' => $role?->canAccess(StaffRole::PoliMcu) ?? false,
         ]);
     }
 

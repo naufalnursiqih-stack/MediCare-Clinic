@@ -50,6 +50,7 @@ class BillingController extends Controller
                 'companyName' => $summary['companyName'],
                 'period' => $period,
                 'lines' => $summary['lines'],
+                'items' => $summary['items'],
                 'participants' => $summary['participants'],
                 'total' => $summary['total'],
                 'issuedAt' => today()->toDateString(),
@@ -80,7 +81,7 @@ class BillingController extends Controller
     public function show(CompanyInvoice $invoice): Response
     {
         return Inertia::render('cms/front-office/billing/invoice', [
-            'invoice' => [...$this->present($invoice), 'lines' => $invoice->lines],
+            'invoice' => [...$this->present($invoice), 'lines' => $invoice->lines, 'items' => InvoiceBuilder::items($invoice->visits()->get())],
             'isPreview' => false,
         ]);
     }

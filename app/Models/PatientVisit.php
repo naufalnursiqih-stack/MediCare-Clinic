@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Enums\McuType;
+use App\Enums\PaymentMethod;
 use App\Enums\StationStatus;
 use App\Enums\VisitPurpose;
 use App\Enums\VisitStatus;
@@ -40,8 +41,15 @@ use Illuminate\Support\Facades\DB;
  * @property string|null $package_price
  * @property bool $includes_treadmill
  * @property string|null $treadmill_price null bila treadmill tidak dipilih atau sudah termasuk paket
+ * @property bool $includes_visus
+ * @property string|null $visus_price null bila visus tidak dipilih atau sudah termasuk paket
  * @property string|null $consultation_fee tarif konsultasi Pelayanan Umum
  * @property int|null $company_invoice_id
+ * @property bool|null $is_self_pay penanggung pilihan petugas: true = bayar sendiri, false = invoice perusahaan, null = bawaan jenis kunjungan
+ * @property string|null $receipt_number nomor kwitansi pembayaran langsung pasien
+ * @property PaymentMethod|null $payment_method
+ * @property Carbon|null $paid_at
+ * @property string|null $paid_by nama petugas kasir
  * @property string|null $destination_poli
  * @property string|null $complaint
  * @property VisitStatus $status
@@ -64,6 +72,9 @@ class PatientVisit extends Model
 
     public const SOURCE_BATCH = 'BATCH';
 
+    /** Jenis kunjungan karyawan perusahaan yang ditagihkan lewat invoice perusahaan. */
+    public const BILLED_TO_COMPANY = [VisitPurpose::Mcu, VisitPurpose::Control];
+
     protected $fillable = [
         'source',
         'patient_id',
@@ -84,7 +95,14 @@ class PatientVisit extends Model
         'package_price',
         'includes_treadmill',
         'treadmill_price',
+        'includes_visus',
+        'visus_price',
         'consultation_fee',
+        'is_self_pay',
+        'receipt_number',
+        'payment_method',
+        'paid_at',
+        'paid_by',
         'destination_poli',
         'complaint',
         'status',
@@ -106,12 +124,17 @@ class PatientVisit extends Model
             'package_price' => 'decimal:2',
             'includes_treadmill' => 'boolean',
             'treadmill_price' => 'decimal:2',
+            'includes_visus' => 'boolean',
+            'visus_price' => 'decimal:2',
             'consultation_fee' => 'decimal:2',
+            'is_self_pay' => 'boolean',
+            'payment_method' => PaymentMethod::class,
+            'paid_at' => 'datetime',
             'purpose' => VisitPurpose::class,
             'mcu_type' => McuType::class,
             'status' => VisitStatus::class,
-            'birth_date' => 'date',
-            'visit_date' => 'date',
+            'birth_date' => 'date:Y-m-d',
+            'visit_date' => 'date:Y-m-d',
             'consented_at' => 'datetime',
             'registered_at' => 'datetime',
             'finished_at' => 'datetime',
@@ -132,6 +155,18 @@ class PatientVisit extends Model
     public function stations(): HasMany
     {
         return $this->hasMany(VisitStation::class)->orderBy('sequence');
+    }
+
+    /**
+     * Stasiun tempat pasien sedang diperiksa (selain $exceptStationId). Pasien yang sedang diperiksa
+     * di satu stasiun tidak boleh dipanggil stasiun lain.
+     */
+    public function busyStation(?int $exceptStationId = null): ?VisitStation
+    {
+        return $this->stations()
+            ->where('status', StationStatus::InProgress)
+            ->when($exceptStationId !== null, fn (Builder $query) => $query->whereKeyNot($exceptStationId))
+            ->first();
     }
 
     /**
@@ -176,6 +211,101 @@ class PatientVisit extends Model
         $query->whereDate('visit_date', today())->whereIn('status', VisitStatus::queued());
     }
 
+    /**
+     * Kunjungan yang dibayar langsung oleh pasien: MCU & Kontrol perorangan (tanpa perusahaan) dan Pelayanan Umum.
+     * MCU & Kontrol karyawan perusahaan ditagihkan lewat invoice perusahaan.
+     *
+     * @param  Builder<PatientVisit>  $query
+     */
+    public function scopeBilledToPatient(Builder $query): void
+    {
+        $query->whereIn('status', VisitStatus::queued())
+            ->where(fn (Builder $query) => $query
+                ->where(fn (Builder $query) => $query->where('purpose', VisitPurpose::Mcu)->whereNotNull('package_price'))
+                ->orWhere(fn (Builder $query) => $query->where('purpose', '!=', VisitPurpose::Mcu)->whereNotNull('consultation_fee')))
+            ->where(fn (Builder $query) => $query
+                ->whereNull('company_id')
+                ->orWhere('is_self_pay', true)
+                ->orWhere(fn (Builder $query) => $query->whereNull('is_self_pay')->whereNotIn('purpose', self::BILLED_TO_COMPANY)));
+    }
+
+    public function isBilledToPatient(): bool
+    {
+        return in_array($this->status, VisitStatus::queued(), true)
+            && $this->totalPrice() !== null
+            && ! $this->isBilledToCompany();
+    }
+
+    /**
+     * Kunjungan karyawan perusahaan yang masuk invoice perusahaan, tidak dibayar di kasir.
+     * Bawaannya MCU & Kontrol; petugas bisa mengalihkan kunjungan apa pun (termasuk Pelayanan Umum).
+     */
+    public function isBilledToCompany(): bool
+    {
+        if ($this->company_id === null) {
+            return false;
+        }
+
+        return $this->is_self_pay === null ? in_array($this->purpose, self::BILLED_TO_COMPANY, true) : ! $this->is_self_pay;
+    }
+
+    /**
+     * Kunjungan yang ditanggung perusahaan (masuk invoice).
+     *
+     * @param  Builder<PatientVisit>  $query
+     */
+    public function scopeBilledToCompany(Builder $query): void
+    {
+        $query->whereNotNull('company_id')
+            ->where(fn (Builder $query) => $query
+                ->where('is_self_pay', false)
+                ->orWhere(fn (Builder $query) => $query->whereNull('is_self_pay')->whereIn('purpose', self::BILLED_TO_COMPANY)));
+    }
+
+    /**
+     * Penanggung biaya masih bisa diubah (bayar sendiri ↔ invoice perusahaan): pasien terkait perusahaan,
+     * belum dibayar di kasir, dan belum masuk invoice yang terbit.
+     */
+    public function canSwitchPayer(): bool
+    {
+        return $this->company_id !== null
+            && in_array($this->status, VisitStatus::queued(), true)
+            && ! $this->isPaid()
+            && $this->company_invoice_id === null;
+    }
+
+    /**
+     * Rincian biaya untuk kwitansi pasien.
+     *
+     * @return array<int, array{description: string, amount: float}>
+     */
+    public function billLines(): array
+    {
+        return array_values(array_filter([
+            $this->package_price !== null ? ['description' => 'MCU '.$this->mcu_package_name, 'amount' => (float) $this->package_price] : null,
+            $this->treadmill_price !== null ? ['description' => 'Tambahan Treadmill', 'amount' => (float) $this->treadmill_price] : null,
+            $this->visus_price !== null ? ['description' => 'Tambahan Visus', 'amount' => (float) $this->visus_price] : null,
+            $this->consultation_fee !== null ? ['description' => 'Konsultasi '.($this->destination_poli ?? $this->purpose->label()), 'amount' => (float) $this->consultation_fee] : null,
+        ]));
+    }
+
+    public function isPaid(): bool
+    {
+        return $this->paid_at !== null;
+    }
+
+    /**
+     * Nomor kwitansi berikutnya, contoh: KWT/KMU/2026/12/001.
+     */
+    public static function nextReceiptNumber(): string
+    {
+        $prefix = 'KWT/KMU/'.now()->format('Y/m').'/';
+        $last = self::query()->where('receipt_number', 'like', $prefix.'%')->max('receipt_number');
+        $sequence = $last ? ((int) substr((string) $last, strlen($prefix))) + 1 : 1;
+
+        return $prefix.str_pad((string) $sequence, 3, '0', STR_PAD_LEFT);
+    }
+
     public function isOwnedBy(int $patientId): bool
     {
         return $this->patient_id === $patientId;
@@ -206,7 +336,7 @@ class PatientVisit extends Model
     }
 
     /**
-     * Total biaya kunjungan: harga paket + tambahan treadmill (MCU), atau tarif konsultasi (Pelayanan Umum).
+     * Total biaya kunjungan: harga paket + tambahan treadmill/visus (MCU), atau tarif konsultasi (Pelayanan Umum).
      */
     public function totalPrice(): ?float
     {
@@ -214,7 +344,7 @@ class PatientVisit extends Model
             return null;
         }
 
-        return (float) ($this->package_price ?? 0) + (float) ($this->treadmill_price ?? 0) + (float) ($this->consultation_fee ?? 0);
+        return (float) ($this->package_price ?? 0) + (float) ($this->treadmill_price ?? 0) + (float) ($this->visus_price ?? 0) + (float) ($this->consultation_fee ?? 0);
     }
 
     /**

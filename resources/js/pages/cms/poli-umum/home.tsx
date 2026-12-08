@@ -3,6 +3,7 @@ import { CheckCircle2, ClipboardList, Smartphone, Stethoscope } from 'lucide-rea
 
 import { EmptyState, QueueNumber, StatCard } from '@/components/cms/clinic-ui';
 import { Panel } from '@/components/cms/ui';
+import PatientBoard, { type PatientBoardData } from '@/components/cms/patient-board';
 import CmsLayout from '@/layouts/cms-layout';
 import { buttonClass } from '@/lib/cms';
 import { durationSince, formatTime, genderLabel } from '@/lib/clinic';
@@ -10,6 +11,7 @@ import { cn, formatLongDate, localDate } from '@/lib/utils';
 import type { Visit } from '@/types/clinic';
 
 type PoliUmumHomeProps = {
+    board: PatientBoardData;
     staffName: string | null;
     /** Sudah diverifikasi Front Office, menunggu / sedang diperiksa dokter. */
     waiting: Visit[];
@@ -19,7 +21,7 @@ type PoliUmumHomeProps = {
 };
 
 /** Beranda Poli Umum: antrean pasien Pelayanan Umum hari ini dan pasien yang sudah selesai diperiksa. */
-export default function PoliUmumHome({ staffName, waiting, done, waitingVerification }: PoliUmumHomeProps) {
+export default function PoliUmumHome({ staffName, waiting, done, waitingVerification, board }: PoliUmumHomeProps) {
     const next = waiting[0];
 
     return (
@@ -35,13 +37,13 @@ export default function PoliUmumHome({ staffName, waiting, done, waitingVerifica
                 )
             }
         >
-            <div className="mb-6 grid gap-4 sm:grid-cols-3">
+            <div className="mb-4 grid grid-cols-2 gap-2 sm:mb-6 sm:grid-cols-3 sm:gap-4 max-sm:[&>*:last-child]:col-span-2">
                 <StatCard icon={Stethoscope} label="Menunggu dokter" value={waiting.length} hint={next ? `Berikutnya ${next.queueNumber}` : 'Antrean kosong'} />
                 <StatCard icon={CheckCircle2} label="Selesai diperiksa" value={done.length} hint="Hari ini" />
                 <StatCard icon={Smartphone} label="Belum diverifikasi FO" value={waitingVerification} hint="Dari portal pasien" />
             </div>
 
-            <div className="grid gap-6 xl:grid-cols-[1.4fr_1fr]">
+            <div className="grid gap-4 sm:gap-6 xl:grid-cols-[1.4fr_1fr]">
                 <Panel title="Antrean Poli Umum">
                     {waiting.length === 0 ? (
                         <EmptyState>Tidak ada pasien menunggu di Poli Umum.</EmptyState>
@@ -97,6 +99,8 @@ export default function PoliUmumHome({ staffName, waiting, done, waitingVerifica
                     )}
                 </Panel>
             </div>
+
+            <PatientBoard board={board} />
         </CmsLayout>
     );
 }

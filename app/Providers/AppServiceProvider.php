@@ -5,6 +5,7 @@ namespace App\Providers;
 use App\Services\Meidac\CurrentPatient;
 use App\Services\Meidac\MeidacApi;
 use App\Support\ApiSession;
+use App\Support\StaffAccess;
 use Illuminate\Http\Resources\Json\JsonResource;
 use Illuminate\Support\ServiceProvider;
 
@@ -17,6 +18,7 @@ class AppServiceProvider extends ServiceProvider
     {
         $this->app->singleton(ApiSession::class);
         $this->app->scoped(CurrentPatient::class);
+        $this->app->scoped(StaffAccess::class);
 
         $this->app->bind(MeidacApi::class, fn ($app) => new MeidacApi(
             session: $app->make(ApiSession::class),

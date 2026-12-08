@@ -1,10 +1,21 @@
 import { Link, useForm } from '@inertiajs/react';
 import { CheckCircle2, Printer } from 'lucide-react';
 
+import { useCanManageInvoices } from '@/hooks/use-staff-access';
 import CmsLayout from '@/layouts/cms-layout';
 import { buttonClass } from '@/lib/cms';
 import { formatPeriod, rupiahInWords } from '@/lib/clinic';
 import { formatCurrency, formatLongDate } from '@/lib/utils';
+
+type InvoiceItem = {
+    date: string;
+    patientName: string | null;
+    medicalRecordNumber: string | null;
+    purpose: string;
+    service: string;
+    treadmill: string | null;
+    price: number;
+};
 
 type InvoiceProps = {
     invoice: {
@@ -13,6 +24,8 @@ type InvoiceProps = {
         companyName: string;
         period: string;
         lines: { description: string; quantity: number; price: number }[];
+        /** Rincian per kunjungan. */
+        items: InvoiceItem[];
         participants: number;
         total: number;
         issuedAt: string;
@@ -26,6 +39,7 @@ type InvoiceProps = {
 /** Invoice perusahaan siap cetak. Nomor, rincian per paket, dan terbilang dibuat otomatis. */
 export default function Invoice({ invoice, isPreview }: InvoiceProps) {
     const issue = useForm({ company_ids: [invoice.companyId], period: invoice.period });
+    const canManageInvoices = useCanManageInvoices();
 
     return (
         <CmsLayout
@@ -40,7 +54,7 @@ export default function Invoice({ invoice, isPreview }: InvoiceProps) {
                         <Printer size={16} />
                         Cetak / PDF
                     </button>
-                    {isPreview && (
+                    {isPreview && canManageInvoices && (
                         <button type="button" disabled={issue.processing} onClick={() => issue.post('/cms/front-office/billing')} className={buttonClass.primary}>
                             <CheckCircle2 size={16} />
                             Terbitkan invoice
@@ -114,8 +128,43 @@ export default function Invoice({ invoice, isPreview }: InvoiceProps) {
 
                 <p className="mt-3 text-xs text-slate-600 italic">Terbilang: {rupiahInWords(invoice.total)}</p>
 
+                {invoice.items.length > 0 && (
+                    <section className="mt-8 break-inside-auto">
+                        <p className="mb-2 text-xs font-bold tracking-wide text-navy uppercase">Rincian pasien ({invoice.items.length} kunjungan)</p>
+                        <table className="w-full text-left text-xs">
+                            <thead>
+                                <tr className="border-y border-slate-300 text-[11px] text-slate-500 uppercase">
+                                    <th className="py-1.5 pr-2">No</th>
+                                    <th className="py-1.5 pr-2">Tanggal</th>
+                                    <th className="py-1.5 pr-2">Nama pasien</th>
+                                    <th className="py-1.5 pr-2">Jenis</th>
+                                    <th className="py-1.5 pr-2">Tujuan</th>
+                                    <th className="py-1.5 pr-2">Treadmill</th>
+                                    <th className="py-1.5 text-right">Harga</th>
+                                </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100">
+                                {invoice.items.map((item, index) => (
+                                    <tr key={index} className="break-inside-avoid">
+                                        <td className="py-1.5 pr-2 text-slate-500">{index + 1}</td>
+                                        <td className="py-1.5 pr-2 whitespace-nowrap">{formatLongDate(item.date)}</td>
+                                        <td className="py-1.5 pr-2">
+                                            <p className="font-semibold">{item.patientName ?? '-'}</p>
+                                            {item.medicalRecordNumber && <p className="text-[11px] text-slate-500">{item.medicalRecordNumber}</p>}
+                                        </td>
+                                        <td className="py-1.5 pr-2">{item.purpose}</td>
+                                        <td className="py-1.5 pr-2">{item.service}</td>
+                                        <td className="py-1.5 pr-2">{item.treadmill ?? '-'}</td>
+                                        <td className="py-1.5 text-right whitespace-nowrap">{formatCurrency(item.price)}</td>
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
+                    </section>
+                )}
+
                 <footer className="mt-10 flex items-end justify-between">
-                    <p className="text-xs text-slate-500">Lampiran: daftar peserta MCU ({invoice.participants} orang)</p>
+                    <p className="text-xs text-slate-500">Jumlah kunjungan ditagihkan: {invoice.participants}</p>
                     <div className="text-center text-xs">
                         <p>Hormat kami,</p>
                         <div className="h-16" />

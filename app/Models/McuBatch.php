@@ -33,7 +33,7 @@ class McuBatch extends Model
     {
         return [
             'company_id' => 'integer',
-            'scheduled_date' => 'date',
+            'scheduled_date' => 'date:Y-m-d',
             'mcu_type' => McuType::class,
         ];
     }

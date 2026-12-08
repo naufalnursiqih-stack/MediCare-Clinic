@@ -166,10 +166,11 @@ class BatchController extends CmsController
             return back();
         }
 
-        $package = $this->packages->optionsFor($batch->company_id, $participant->gender)['options'][0] ?? null;
+        $packageOptions = $this->packages->optionsFor($batch->company_id, $participant->gender);
+        $package = $packageOptions['preselect'] ? ($packageOptions['options'][0] ?? null) : null;
 
         if ($package === null) {
-            throw ValidationException::withMessages(['package' => 'Belum ada paket MCU aktif untuk perusahaan ini.']);
+            throw ValidationException::withMessages(['package' => 'Perusahaan ini belum punya kontrak paket MCU dan belum ada paket umum yang ditandai. Daftarkan peserta lewat menu Pendaftaran.']);
         }
 
         $visit = $this->registrar->register($this->snapshotFor($batch, $participant), [

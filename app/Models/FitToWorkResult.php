@@ -36,8 +36,8 @@ class FitToWorkResult extends Model
             'decision' => FitStatus::class,
             'suggested_decision' => FitStatus::class,
             'restrictions' => 'array',
-            'follow_up_date' => 'date',
-            'valid_until' => 'date',
+            'follow_up_date' => 'date:Y-m-d',
+            'valid_until' => 'date:Y-m-d',
             'decided_at' => 'datetime',
         ];
     }

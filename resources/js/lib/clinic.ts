@@ -27,6 +27,7 @@ export const flagLabels: Record<ResultFlag, string> = {
 export const stationStatusLabels: Record<StationStatus, string> = {
     WAITING: 'Menunggu',
     IN_PROGRESS: 'Sedang diperiksa',
+    AWAITING_READING: 'Menunggu bacaan dokter',
     DONE: 'Selesai',
 };
 

@@ -2,6 +2,10 @@
 
 namespace Tests\Feature;
 
+use App\Http\Controllers\Cms\McuPackageController;
+use App\Models\ArchivedMcuPackage;
+use App\Models\McuPackageAddon;
+use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
 use Inertia\Testing\AssertableInertia as Assert;
@@ -9,6 +13,8 @@ use Tests\TestCase;
 
 class CmsTest extends TestCase
 {
+    use RefreshDatabase;
+
     private const API = 'https://meidac-api.test/api/v1';
 
     protected function setUp(): void
@@ -160,6 +166,105 @@ class CmsTest extends TestCase
         Http::assertSentCount(3);
     }
 
+    public function test_creating_mcu_package_saves_treadmill_price_and_visus_check_locally(): void
+    {
+        Http::fake([self::API.'/mcu-packages' => Http::response($this->envelope(['id' => 5], 'Paket dibuat.'), 201)]);
+
+        $this->withCmsSession()
+            ->post('/cms/mcu-packages', [
+                'code' => 'KMU-EXEC-02',
+                'name' => 'Paket Executive',
+                'price' => '1850000',
+                'status' => 'DRAFT',
+                'treadmillEnabled' => true,
+                'treadmillPrice' => '450000',
+                'visusEnabled' => true,
+                'isGeneral' => true,
+            ])
+            ->assertRedirect('/cms/mcu-packages/5');
+
+        Http::assertSent(fn (Request $request) => $request->method() === 'POST' && ! isset($request['treadmillEnabled']) && ! isset($request['visusEnabled']) && ! isset($request['isGeneral']));
+        $this->assertSame([5], McuPackageAddon::generalPackageIds());
+        $this->assertSame(['treadmill' => 450000.0], McuPackageAddon::pricesFor(5));
+        $this->assertTrue(McuPackageAddon::includesVisus(5));
+        $this->assertNull(McuPackageAddon::query()->where('mcu_package_id', 5)->value('visus_price'));
+    }
+
+    public function test_company_package_joins_its_owner_contract_and_is_hidden_from_other_companies(): void
+    {
+        Http::fake([
+            self::API.'/mcu-packages' => Http::response($this->envelope(['id' => 5], 'Paket dibuat.'), 201),
+            self::API.'/companies?*' => Http::response($this->envelope([['id' => 2, 'name' => 'PT. Lycon'], ['id' => 3, 'name' => 'PT. Lain']])),
+            self::API.'/companies/2/mcu-packages' => Http::sequence()
+                ->push($this->envelope([['mcuPackageId' => 1, 'customPrice' => 900000, 'status' => 'ACTIVE', 'effectiveFrom' => '2026-01-01T00:00:00.000Z']]))
+                ->push($this->envelope([])),
+            self::API.'/companies/3/mcu-packages' => Http::response($this->envelope([])),
+            self::API.'/companies/3' => Http::response($this->envelope(['id' => 3, 'name' => 'PT. Lain'])),
+            self::API.'/mcu-packages?*' => Http::response($this->envelope([['id' => 1, 'code' => 'A', 'name' => 'Paket A', 'price' => 1], ['id' => 5, 'code' => 'L', 'name' => 'Paket Lycon', 'price' => 1]])),
+        ]);
+
+        $this->withCmsSession()
+            ->post('/cms/mcu-packages', ['code' => 'KMU-LYC', 'name' => 'Paket Lycon', 'price' => '1500000', 'status' => 'ACTIVE', 'ownerCompanyId' => 2, 'isGeneral' => true])
+            ->assertRedirect('/cms/mcu-packages/5');
+
+        $addon = McuPackageAddon::query()->where('mcu_package_id', 5)->sole();
+        $this->assertSame(2, $addon->owner_company_id);
+        $this->assertSame('PT. Lycon', $addon->owner_company_name);
+        $this->assertFalse($addon->is_general);
+        Http::assertSent(fn (Request $request) => $request->method() === 'POST' && ! isset($request['ownerCompanyId']));
+        Http::assertSent(fn (Request $request) => $request->method() === 'PUT'
+            && str_ends_with($request->url(), '/companies/2/mcu-packages')
+            && $request['packages'] === [
+                ['mcuPackageId' => 1, 'customPrice' => 900000.0, 'status' => 'ACTIVE', 'effectiveFrom' => '2026-01-01'],
+                ['mcuPackageId' => 5, 'customPrice' => 1500000.0, 'status' => 'ACTIVE'],
+            ]);
+
+        $this->assertSame([5 => 'PT. Lycon'], McuPackageAddon::ownerNames());
+        $this->withCmsSession()
+            ->get('/cms/companies/3')
+            ->assertInertia(fn (Assert $page) => $page->loadDeferredProps(fn (Assert $reload) => $reload
+                ->has('availablePackages', 1)
+                ->where('availablePackages.0.id', 1)));
+    }
+
+    public function test_enabled_treadmill_requires_a_price(): void
+    {
+        $this->withCmsSession()
+            ->post('/cms/mcu-packages', ['code' => 'KMU-X', 'name' => 'Paket', 'price' => '100000', 'status' => 'DRAFT', 'treadmillEnabled' => true, 'treadmillPrice' => ''])
+            ->assertSessionHasErrors(['treadmillPrice' => 'Isi harga tambahan Treadmill.']);
+
+        Http::assertNothingSent();
+    }
+
+    public function test_visus_is_saved_with_the_checklist_when_editing_a_package(): void
+    {
+        Http::fake([self::API.'/mcu-packages/5/examinations' => Http::response($this->envelope(['id' => 5]))]);
+        McuPackageAddon::factory()->create(['mcu_package_id' => 5, 'treadmill_price' => 450000, 'visus_enabled' => false]);
+
+        $this->withCmsSession()
+            ->put('/cms/mcu-packages/5/examinations', ['examinationIds' => [1, 2], 'visusEnabled' => true])
+            ->assertRedirect('/cms/mcu-packages/5');
+
+        Http::assertSent(fn (Request $request) => $request->method() === 'PUT' && $request['examinationIds'] === [1, 2] && ! isset($request['visusEnabled']));
+        $this->assertTrue(McuPackageAddon::includesVisus(5));
+        $this->assertSame(['treadmill' => 450000.0], McuPackageAddon::pricesFor(5));
+    }
+
+    public function test_editing_package_data_keeps_the_visus_check(): void
+    {
+        Http::fake([self::API.'/mcu-packages*' => Http::response($this->envelope(['id' => 5, 'code' => 'KMU-5', 'name' => 'Paket']))]);
+        McuPackageAddon::factory()->create(['mcu_package_id' => 5, 'visus_enabled' => true]);
+
+        $this->withCmsSession()
+            ->patch('/cms/mcu-packages/5', ['code' => 'KMU-5', 'name' => 'Paket', 'price' => '100000', 'status' => 'ACTIVE', 'treadmillEnabled' => false])
+            ->assertRedirect('/cms/mcu-packages/5');
+
+        $this->assertTrue(McuPackageAddon::includesVisus(5));
+        $this->assertSame(['treadmill' => null], McuPackageAddon::pricesFor(5));
+        // Penanda paket umum tidak berubah bila tidak dikirim.
+        $this->assertSame([], McuPackageAddon::generalPackageIds());
+    }
+
     public function test_creating_mcu_package_casts_numbers(): void
     {
         Http::fake([self::API.'/mcu-packages' => Http::response($this->envelope(['id' => 5], 'Paket dibuat.'), 201)]);
@@ -175,6 +280,33 @@ class CmsTest extends TestCase
             ->assertRedirect('/cms/mcu-packages/5');
 
         Http::assertSent(fn (Request $request) => $request->method() === 'POST' && $request['price'] === 1850000.0 && $request['examinationIds'] === [1, 2]);
+    }
+
+    public function test_package_detail_accepts_price_history_wrapped_in_an_object(): void
+    {
+        Http::fake([
+            self::API.'/mcu-packages/5/price-histories' => Http::response($this->envelope([
+                'priceHistories' => [['id' => 1, 'oldPrice' => 150000, 'newPrice' => 200000, 'version' => 2]],
+                'versions' => [['version' => 1]],
+            ])),
+            self::API.'/mcu-packages/5' => Http::response($this->envelope(['id' => 5, 'code' => 'KMU005', 'name' => 'UMUM', 'price' => 200000, 'status' => 'ACTIVE'])),
+            self::API.'/examinations/grouped*' => Http::response($this->envelope([])),
+        ]);
+
+        $this->withCmsSession()
+            ->get('/cms/mcu-packages/5')
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('cms/mcu-packages/show')
+                ->loadDeferredProps(fn (Assert $reload) => $reload
+                    ->has('priceHistories', 1)
+                    ->where('priceHistories.0.newPrice', 200000)));
+    }
+
+    public function test_price_history_rows_are_always_a_list(): void
+    {
+        $this->assertSame([['id' => 1]], McuPackageController::priceHistoryRows([['id' => 1]]));
+        $this->assertSame([['id' => 2]], McuPackageController::priceHistoryRows(['items' => [['id' => 2]], 'meta' => ['total' => 1]]));
+        $this->assertSame([], McuPackageController::priceHistoryRows(['package' => ['id' => 5]]));
     }
 
     public function test_new_package_code_is_generated_and_used_codes_are_rejected(): void
@@ -194,6 +326,68 @@ class CmsTest extends TestCase
         $this->withCmsSession()
             ->post('/cms/mcu-packages', ['code' => 'kmu-012', 'name' => 'Paket Baru', 'price' => 100000, 'status' => 'DRAFT'])
             ->assertSessionHasErrors(['code' => 'Kode paket sudah terpakai. Gunakan kode lain.']);
+
+        Http::assertNotSent(fn (Request $request) => $request->method() === 'POST');
+    }
+
+    public function test_deleting_package_deactivates_it_and_hides_it_everywhere(): void
+    {
+        Http::fake([
+            self::API.'/mcu-packages/5' => Http::response($this->envelope(['id' => 5, 'code' => 'MCU-005', 'name' => 'Paket Lama', 'status' => 'ACTIVE'])),
+            self::API.'/mcu-packages/5/status' => Http::response($this->envelope(['id' => 5, 'status' => 'INACTIVE'])),
+            self::API.'/mcu-packages?*' => Http::response($this->paginated([
+                ['id' => 5, 'code' => 'MCU-005', 'name' => 'Paket Lama', 'status' => 'ACTIVE'],
+                ['id' => 6, 'code' => 'MCU-006', 'name' => 'Paket Baru', 'status' => 'ACTIVE'],
+            ], 2)),
+        ]);
+
+        $this->withCmsSession()
+            ->delete('/cms/mcu-packages/5')
+            ->assertRedirect('/cms/mcu-packages')
+            ->assertSessionHas('inertia.flash_data.success', 'Paket Paket Lama dihapus.');
+
+        Http::assertSent(fn (Request $request) => $request->method() === 'PATCH'
+            && str_ends_with($request->url(), '/mcu-packages/5/status')
+            && $request['status'] === 'INACTIVE');
+        $this->assertTrue(ArchivedMcuPackage::isArchived(5));
+
+        $this->withCmsSession()
+            ->get('/cms/mcu-packages')
+            ->assertInertia(fn (Assert $page) => $page
+                ->has('packages.items', 1)
+                ->where('packages.items.0.id', 6)
+                ->where('packages.meta.total', 1));
+
+        $this->withCmsSession()->get('/cms/mcu-packages/5')->assertNotFound();
+        $this->withCmsSession()->delete('/cms/mcu-packages/5')->assertNotFound();
+    }
+
+    public function test_only_super_user_can_delete_packages(): void
+    {
+        Http::fake();
+
+        $this->withCmsSession('REGISTRATION')->delete('/cms/mcu-packages/5')->assertForbidden();
+
+        Http::assertNothingSent();
+        $this->assertFalse(ArchivedMcuPackage::isArchived(5));
+    }
+
+    public function test_new_company_code_is_generated_and_used_codes_are_rejected(): void
+    {
+        Http::fake([
+            self::API.'/companies?*' => Http::response($this->paginated([['id' => 1, 'code' => 'COMP-001'], ['id' => 2, 'code' => 'COMP-009']], 2)),
+            self::API.'/companies' => Http::response($this->envelope(['id' => 10]), 201),
+        ]);
+
+        $this->withCmsSession()
+            ->get('/cms/companies/create')
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('suggestedCode', 'COMP-010')
+                ->where('usedCodes', ['COMP-001', 'COMP-009']));
+
+        $this->withCmsSession()
+            ->post('/cms/companies', ['code' => 'comp-009', 'name' => 'PT Baru', 'cooperationType' => 'MOU', 'status' => 'ACTIVE'])
+            ->assertSessionHasErrors(['code' => 'Kode perusahaan sudah terpakai. Gunakan kode lain.']);
 
         Http::assertNotSent(fn (Request $request) => $request->method() === 'POST');
     }

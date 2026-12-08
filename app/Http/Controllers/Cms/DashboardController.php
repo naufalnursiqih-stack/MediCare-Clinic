@@ -3,8 +3,13 @@
 namespace App\Http\Controllers\Cms;
 
 use App\Enums\StaffRole;
+use App\Enums\VisitPurpose;
+use App\Enums\VisitStatus;
+use App\Models\PatientVisit;
+use App\Services\Clinic\PatientBoard;
 use App\Services\Meidac\MeidacApiException;
 use App\Support\ApiSession;
+use App\Support\StaffAccess;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Response as HttpResponse;
 use Inertia\Inertia;
@@ -19,9 +24,9 @@ class DashboardController extends CmsController
      * Halaman langsung tampil memakai data akun dari session; 6 request ke backend
      * dijalankan paralel di belakang (deferred) sehingga total tunggu ±1 request.
      */
-    public function index(ApiSession $session): Response|RedirectResponse
+    public function index(ApiSession $session, PatientBoard $board): Response|RedirectResponse
     {
-        $role = StaffRole::fromBackendRole($session->user('cms')['role'] ?? null);
+        $role = app(StaffAccess::class)->role();
 
         abort_if($role === null, 403, 'Role akun Anda belum dipetakan ke menu CMS. Hubungi Super User.');
 
@@ -36,11 +41,38 @@ class DashboardController extends CmsController
         };
 
         return Inertia::render('cms/dashboard', [
+            'board' => $board->toArray(),
             'user' => $session->user('cms') ?? [],
+            'today' => $this->today(),
             'account' => Inertia::defer(fn () => $loadOverview()['account']),
             'health' => Inertia::defer(fn () => $loadOverview()['health']),
             'stats' => Inertia::defer(fn () => $loadOverview()['stats']),
         ]);
+    }
+
+    /**
+     * Ringkasan pasien hari ini (semua tujuan kunjungan). Daftarnya tampil di papan antrean beranda.
+     *
+     * @return array{stats: array<string, int>}
+     */
+    private function today(): array
+    {
+        $visits = PatientVisit::query()->queuedToday()->get(['purpose', 'status']);
+
+        return [
+            'stats' => [
+                'registered' => $visits->count(),
+                'mcu' => $visits->where('purpose', VisitPurpose::Mcu)->count(),
+                'general' => $visits->whereIn('purpose', VisitPurpose::seenByGeneralDoctor())->count(),
+                'waiting' => $visits->where('status', VisitStatus::Waiting)->count(),
+                'inProgress' => $visits->where('status', VisitStatus::InProgress)->count(),
+                'done' => $visits->where('status', VisitStatus::Done)->count(),
+                'waitingVerification' => PatientVisit::query()
+                    ->whereDate('visit_date', today())
+                    ->where('status', VisitStatus::WaitingRegistration)
+                    ->count(),
+            ],
+        ];
     }
 
     /**

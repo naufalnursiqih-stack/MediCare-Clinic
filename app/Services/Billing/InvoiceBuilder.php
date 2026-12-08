@@ -14,7 +14,9 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
 /**
- * Rekap tagihan perusahaan (corporate invoice) dari kunjungan MCU yang sudah selesai.
+ * Rekap tagihan perusahaan (corporate invoice) dari kunjungan MCU & Kontrol karyawan yang sudah selesai.
+ *
+ * @phpstan-type InvoiceItem array{date: string, patientName: string|null, medicalRecordNumber: string|null, purpose: string, service: string, treadmill: string|null, price: float}
  */
 class InvoiceBuilder
 {
@@ -24,7 +26,7 @@ class InvoiceBuilder
     /**
      * Rekap per perusahaan yang belum ditagihkan pada periode tertentu.
      *
-     * @return Collection<int, array{companyId: int, companyName: string, participants: int, lines: array<int, array{description: string, quantity: int, price: float}>, total: float}>
+     * @return Collection<int, array{companyId: int, companyName: string, participants: int, lines: array<int, array{description: string, quantity: int, price: float}>, items: array<int, InvoiceItem>, total: float}>
      */
     public function pending(string $period): Collection
     {
@@ -71,7 +73,8 @@ class InvoiceBuilder
     }
 
     /**
-     * Kunjungan MCU selesai, ber-perusahaan, belum masuk invoice, pada bulan `YYYY-MM`.
+     * Kunjungan selesai yang ditanggung perusahaan (MCU & Kontrol, atau yang dialihkan petugas), belum masuk invoice dan belum dibayar di kasir,
+     * pada bulan `YYYY-MM`.
      *
      * @return Builder<PatientVisit>
      */
@@ -81,20 +84,22 @@ class InvoiceBuilder
         $start = Carbon::createFromFormat('Y-m-d', $period.'-01')->startOfDay();
 
         return PatientVisit::query()
-            ->where('purpose', VisitPurpose::Mcu)
+            ->billedToCompany()
             ->where('status', VisitStatus::Done)
-            ->whereNotNull('company_id')
             ->whereNull('company_invoice_id')
+            ->whereNull('paid_at')
             ->whereBetween('visit_date', [$start->toDateString(), $start->copy()->endOfMonth()->toDateString()]);
     }
 
     /**
      * @param  Collection<int, PatientVisit>  $visits
-     * @return array{companyId: int, companyName: string, participants: int, lines: array<int, array{description: string, quantity: int, price: float}>, total: float}
+     * @return array{companyId: int, companyName: string, participants: int, lines: array<int, array{description: string, quantity: int, price: float}>, items: array<int, InvoiceItem>, total: float}
      */
     private function summarize(Collection $visits): array
     {
-        $lines = $visits
+        [$mcuVisits, $otherVisits] = $visits->partition(fn (PatientVisit $visit) => $visit->isMcu());
+
+        $lines = $mcuVisits
             ->groupBy(fn (PatientVisit $visit) => $visit->mcu_package_name.'|'.$visit->package_price)
             ->map(fn (Collection $group) => [
                 'description' => 'MCU '.$group->first()->mcu_package_name,
@@ -104,23 +109,78 @@ class InvoiceBuilder
             ->values()
             ->all();
 
-        // Tambahan treadmill ditagihkan sebagai baris tersendiri.
-        $treadmillVisits = $visits->filter(fn (PatientVisit $visit) => $visit->treadmill_price !== null);
+        // Tambahan treadmill & visus ditagihkan sebagai baris tersendiri.
+        foreach (['treadmill_price' => 'Tambahan Treadmill', 'visus_price' => 'Tambahan Visus'] as $column => $description) {
+            $mcuVisits->filter(fn (PatientVisit $visit) => $visit->{$column} !== null)
+                ->groupBy(fn (PatientVisit $visit) => (string) $visit->{$column})
+                ->each(function (Collection $group) use (&$lines, $column, $description) {
+                    $lines[] = [
+                        'description' => $description,
+                        'quantity' => $group->count(),
+                        'price' => (float) $group->first()->{$column},
+                    ];
+                });
+        }
 
-        $treadmillVisits->groupBy(fn (PatientVisit $visit) => (string) $visit->treadmill_price)->each(function (Collection $group) use (&$lines) {
-            $lines[] = [
-                'description' => 'Tambahan Treadmill',
-                'quantity' => $group->count(),
-                'price' => (float) $group->first()->treadmill_price,
-            ];
-        });
+        // Kontrol & Pelayanan Umum yang dialihkan ke perusahaan.
+        $otherVisits
+            ->groupBy(fn (PatientVisit $visit) => self::serviceLine($visit).'|'.$visit->consultation_fee)
+            ->each(function (Collection $group) use (&$lines) {
+                $lines[] = [
+                    'description' => self::serviceLine($group->first()),
+                    'quantity' => $group->count(),
+                    'price' => (float) $group->first()->consultation_fee,
+                ];
+            });
 
         return [
             'companyId' => (int) $visits->first()->company_id,
             'companyName' => (string) $visits->first()->company_name,
             'participants' => $visits->count(),
             'lines' => $lines,
+            'items' => self::items($visits),
             'total' => (float) collect($lines)->sum(fn (array $line) => $line['quantity'] * $line['price']),
         ];
+    }
+
+    /**
+     * Rincian per kunjungan untuk tabel invoice: tanggal, pasien, jenis, tujuan, treadmill, harga.
+     *
+     * @param  Collection<int, PatientVisit>  $visits
+     * @return array<int, InvoiceItem>
+     */
+    public static function items(Collection $visits): array
+    {
+        return $visits
+            ->sortBy(fn (PatientVisit $visit) => $visit->visit_date->toDateString().'|'.$visit->patient_name)
+            ->map(fn (PatientVisit $visit) => [
+                'date' => $visit->visit_date->toDateString(),
+                'patientName' => $visit->patient_name,
+                'medicalRecordNumber' => $visit->medical_record_number,
+                'purpose' => match ($visit->purpose) {
+                    VisitPurpose::Mcu => 'MCU',
+                    VisitPurpose::Control => 'Kontrol',
+                    default => $visit->purpose->label(),
+                },
+                'service' => $visit->isMcu() ? (string) $visit->mcu_package_name : self::controlService($visit),
+                'treadmill' => $visit->isMcu() ? match (true) {
+                    $visit->treadmill_price !== null => 'Tambahan',
+                    $visit->includes_treadmill => 'Termasuk paket',
+                    default => 'Tidak',
+                } : null,
+                'price' => (float) $visit->totalPrice(),
+            ])
+            ->values()
+            ->all();
+    }
+
+    private static function controlService(PatientVisit $visit): string
+    {
+        return $visit->destination_poli ?? 'Poli Umum';
+    }
+
+    private static function serviceLine(PatientVisit $visit): string
+    {
+        return $visit->purpose === VisitPurpose::Control ? 'Kontrol '.self::controlService($visit) : $visit->purpose->label();
     }
 }

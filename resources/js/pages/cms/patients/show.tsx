@@ -65,7 +65,7 @@ export default function PatientShow({ patient }: PatientShowProps) {
                     />
                 </Panel>
 
-                <div className="grid gap-6 lg:grid-cols-2">
+                <div className="grid gap-4 sm:gap-6 lg:grid-cols-2">
                     <Panel title="Akun Portal Pasien">
                         {patient.account ? (
                             <DetailList

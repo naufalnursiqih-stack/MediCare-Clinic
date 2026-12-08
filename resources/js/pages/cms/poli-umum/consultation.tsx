@@ -85,7 +85,7 @@ export default function Consultation({ visit, photo, measurements, measuredBy, c
                 </Link>
             }
         >
-            <div className="grid grid-cols-1 gap-6 xl:grid-cols-[300px_minmax(0,1fr)]">
+            <div className="grid grid-cols-1 gap-4 sm:gap-6 xl:grid-cols-[300px_minmax(0,1fr)]">
                 <aside className="space-y-6 xl:sticky xl:top-6 xl:self-start">
                     <Panel>
                         <div className="flex gap-3">

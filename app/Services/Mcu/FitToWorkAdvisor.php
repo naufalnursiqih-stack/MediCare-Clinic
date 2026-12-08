@@ -37,8 +37,6 @@ class FitToWorkAdvisor
         'TRD' => 'Evaluasi lanjutan kardiovaskular sebelum pekerjaan berat.',
         'RAD' => 'Evaluasi lanjutan paru; gunakan masker debu standar.',
         'SPR' => 'Evaluasi fungsi paru lanjutan; gunakan respirator di area berdebu.',
-        'NAR' => 'Hasil narkoba positif: tidak layak bekerja sampai evaluasi lanjutan.',
-        'MAL' => 'Terapi malaria sesuai protokol sebelum kembali bekerja.',
     ];
 
     /**
@@ -53,7 +51,6 @@ class FitToWorkAdvisor
         $physicalFindings = array_filter($visit->examination?->physical_findings ?? []);
 
         $decision = match (true) {
-            $findings->contains(fn (VisitStation $s) => $s->station === McuStation::Narcotics && $s->flag === ResultFlag::Critical) => FitStatus::Unfit,
             $findings->contains(fn (VisitStation $s) => $s->flag === ResultFlag::Critical) => FitStatus::TemporaryUnfit,
             $findings->isNotEmpty() || $physicalFindings !== [] => FitStatus::FitWithNote,
             default => FitStatus::Fit,

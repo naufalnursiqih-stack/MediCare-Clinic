@@ -43,7 +43,7 @@ class ExaminationController extends Controller
         private readonly ExaminationForm $form,
     ) {}
 
-    public function show(?PatientVisit $visit = null): Response|RedirectResponse
+    public function show(ApiSession $session, ?PatientVisit $visit = null): Response|RedirectResponse
     {
         $waiting = $this->queue->awaitingPhysical($this->queue->today());
         $visit ??= $waiting->first();
@@ -54,7 +54,7 @@ class ExaminationController extends Controller
 
         abort_unless($visit->isMcu(), 404);
         $visit->load(['stations', 'examination']);
-        $this->startPhysicalStation($visit);
+        $this->startPhysicalStation($visit, $session->name('cms'));
 
         $examination = $visit->examination;
 
@@ -69,6 +69,7 @@ class ExaminationController extends Controller
             'lastResult' => $this->lastFitResult($visit),
             'nextVisits' => VisitResource::collection($waiting->reject(fn (PatientVisit $item) => $item->is($visit))->take(5)->values()),
             'exposureOptions' => ExposureSuggester::EXPOSURES,
+            'busyAt' => $visit->busyStation($visit->stations->firstWhere('station', McuStation::Physical)?->id)?->station->label(),
         ]);
     }
 
@@ -134,8 +135,8 @@ class ExaminationController extends Controller
                 'finished_at' => now(),
             ]);
 
+            // Stasiun berikutnya tetap "menunggu": nakes unit yang memanggil pasien dari dasbornya.
             $next = $visit->stations()->where('status', StationStatus::Waiting)->orderBy('sequence')->first();
-            $next?->update(['status' => StationStatus::InProgress, 'started_at' => now()]);
             $visit->update(['status' => VisitStatus::InProgress]);
 
             return $next;
@@ -148,12 +149,13 @@ class ExaminationController extends Controller
         return $after ? to_route('cms.poli-mcu.examination', $after) : to_route('cms.poli-mcu.home');
     }
 
-    private function startPhysicalStation(PatientVisit $visit): void
+    private function startPhysicalStation(PatientVisit $visit, ?string $doctorName): void
     {
         $physical = $visit->stations->firstWhere('station', McuStation::Physical);
 
-        if ($physical?->status === StationStatus::Waiting) {
-            $physical->update(['status' => StationStatus::InProgress, 'started_at' => now()]);
+        // Pasien yang sedang diperiksa di unit penunjang belum bisa dimulai di Poli MCU.
+        if ($physical?->status === StationStatus::Waiting && $visit->busyStation($physical->id) === null) {
+            $physical->update(['status' => StationStatus::InProgress, 'started_at' => now(), 'performed_by' => $doctorName]);
             $visit->update(['status' => VisitStatus::InProgress]);
         }
     }

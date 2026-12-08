@@ -20,9 +20,15 @@ export default function AnthropometryPage({ visit, measurements }: Anthropometry
     const { heightFromPrevious, ...initial } = measurements;
     const form = useForm<Measurements>(initial);
 
+    /** next = langsung buka pasien berikutnya yang belum diukur. */
+    function save(next: boolean) {
+        form.transform((data) => ({ ...data, next }));
+        form.put(`/cms/front-office/antrian/${visit.id}/antropometri`);
+    }
+
     function handleSubmit(event: FormEvent<HTMLFormElement>) {
         event.preventDefault();
-        form.put(`/cms/front-office/antrian/${visit.id}/antropometri`);
+        save(true);
     }
 
     return (
@@ -47,10 +53,13 @@ export default function AnthropometryPage({ visit, measurements }: Anthropometry
                         heightFromPrevious={heightFromPrevious}
                     />
 
-                    <div className="mt-6 flex gap-3">
+                    <div className="mt-6 flex flex-col gap-3 sm:flex-row">
                         <button type="submit" disabled={form.processing} className={buttonClass.primary}>
                             {form.processing ? <LoaderCircle size={16} className="animate-spin" /> : <CheckCircle2 size={16} />}
-                            Simpan
+                            Simpan & ukur berikutnya
+                        </button>
+                        <button type="button" disabled={form.processing} onClick={() => save(false)} className={buttonClass.secondary}>
+                            Simpan & ke antrean
                         </button>
                         <Link href="/cms/front-office/antrian" className={buttonClass.secondary}>
                             Batal

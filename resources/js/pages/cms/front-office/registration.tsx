@@ -22,7 +22,9 @@ type RegistrationProps = {
     portalVisit: Visit | null;
     patient: Patient | null;
     photo: string | null;
-    packageOptions: { contracted: boolean; options: PackageOption[] } | null;
+    packageOptions: { contracted: boolean; preselect: boolean; options: PackageOption[] } | null;
+    /** Paket umum untuk kunjungan yang dibayar sendiri oleh karyawan perusahaan (mis. paket kedua di luar tanggungan). */
+    selfPayOptions: { contracted: boolean; preselect: boolean; options: PackageOption[] } | null;
     measurements: (Measurements & { heightFromPrevious: boolean }) | null;
     treadmill: { price: number; minAge: number; suggested: boolean };
     mcuTypes: Option[];
@@ -35,7 +37,7 @@ type RegistrationProps = {
  * antropometri & paket (MCU) atau keluhan (Pelayanan Umum) → slip antrean.
  * Pasien yang sudah mengisi persetujuan dari portal cukup diverifikasi.
  */
-export default function Registration({ search, searchResults, portalVisits, portalVisit, patient, photo, packageOptions, measurements, treadmill, mcuTypes, consultationFee }: RegistrationProps) {
+export default function Registration({ search, searchResults, portalVisits, portalVisit, patient, photo, packageOptions, selfPayOptions, measurements, treadmill, mcuTypes, consultationFee }: RegistrationProps) {
     return (
         <CmsLayout
             title="Pendaftaran Pasien"
@@ -47,7 +49,7 @@ export default function Registration({ search, searchResults, portalVisits, port
                 </Link>
             }
         >
-            <div className="grid gap-6 xl:grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)]">
+            <div className="grid gap-4 sm:gap-6 xl:grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)]">
                 <div className="space-y-6">
                     <PatientSearch search={search} results={searchResults} selectedId={patient?.id ?? null} />
                     <PortalVisits visits={portalVisits} selectedId={portalVisit?.id ?? null} />
@@ -60,6 +62,7 @@ export default function Registration({ search, searchResults, portalVisits, port
                         patient={patient}
                         portalVisit={portalVisit}
                         packageOptions={packageOptions}
+                        selfPayOptions={selfPayOptions}
                         measurements={measurements}
                         treadmill={treadmill}
                         mcuTypes={mcuTypes}
@@ -212,6 +215,7 @@ type VisitFormProps = {
     patient: Patient;
     portalVisit: Visit | null;
     packageOptions: RegistrationProps['packageOptions'];
+    selfPayOptions: RegistrationProps['selfPayOptions'];
     measurements: NonNullable<RegistrationProps['measurements']>;
     treadmill: RegistrationProps['treadmill'];
     mcuTypes: Option[];
@@ -220,9 +224,9 @@ type VisitFormProps = {
 
 type RegistrablePurpose = 'MCU' | 'GENERAL';
 
-function VisitForm({ patient, portalVisit, packageOptions, measurements, treadmill, mcuTypes, consultationFee }: VisitFormProps) {
-    const options = packageOptions?.options ?? [];
+function VisitForm({ patient, portalVisit, packageOptions: companyPackageOptions, selfPayOptions, measurements, treadmill, mcuTypes, consultationFee }: VisitFormProps) {
     const { heightFromPrevious, ...initialMeasurements } = measurements;
+    const firstPackage = (choices: RegistrationProps['packageOptions']) => (choices?.preselect && choices.options[0] ? String(choices.options[0].id) : '');
 
     const form = useForm({
         // Kunjungan portal mengikuti pilihan pasien; walk-in dipilih petugas.
@@ -236,19 +240,36 @@ function VisitForm({ patient, portalVisit, packageOptions, measurements, treadmi
         address: patient.address ?? '',
         position: patient.currentEmployment?.position ?? '',
         mcu_type: 'ANNUAL',
-        mcu_package_id: options[0] ? String(options[0].id) : '',
+        // Tanpa kontrak & tanpa paket umum yang ditandai, petugas wajib memilih paket sendiri.
+        mcu_package_id: firstPackage(companyPackageOptions),
+        // Karyawan perusahaan yang mengambil paket di luar tanggungan perusahaan: dibayar sendiri di kasir.
+        self_pay: false,
         work_area: (portalVisit?.patient.workArea ?? 'SURFACE') as WorkArea,
         include_treadmill: treadmill.suggested,
         ...initialMeasurements,
     });
 
+    const isSelfPay = form.data.self_pay && selfPayOptions !== null;
+    const packageOptions = isSelfPay ? selfPayOptions : companyPackageOptions;
+    const options = packageOptions?.options ?? [];
     const selected = options.find((option) => String(option.id) === form.data.mcu_package_id);
     const companyName = patient.currentEmployment?.companyName;
+    // Hanya perusahaan terdaftar (punya ID) yang ditagih lewat invoice; perusahaan Non-MOU dibayar pasien.
+    const invoicedCompany = patient.currentEmployment?.companyId && !isSelfPay ? companyName : null;
+
+    function toggleSelfPay(checked: boolean) {
+        form.setData((data) => ({ ...data, self_pay: checked, mcu_package_id: firstPackage(checked ? selfPayOptions : companyPackageOptions) }));
+    }
     const isMcu = form.data.purpose === 'MCU';
-    const total = isMcu ? (selected?.price ?? 0) + (form.data.include_treadmill ? treadmill.price : 0) : consultationFee;
+    // Harga tambahan treadmill mengikuti pengaturan paket; null = paket tidak menyediakan treadmill.
+    const treadmillIncluded = selected?.includesTreadmill ?? false;
+    const treadmillPrice = treadmillIncluded ? null : (selected?.addons.treadmill ?? null);
+    const addsTreadmill = treadmillPrice !== null && form.data.include_treadmill;
+    const total = isMcu ? (selected?.price ?? 0) + (addsTreadmill ? treadmillPrice : 0) : consultationFee;
 
     function handleSubmit(event: FormEvent<HTMLFormElement>) {
         event.preventDefault();
+        form.transform((data) => ({ ...data, include_treadmill: addsTreadmill }));
         form.post(portalVisit ? `/cms/front-office/pendaftaran/${portalVisit.id}/verifikasi` : '/cms/front-office/pendaftaran', { preserveScroll: true });
     }
 
@@ -357,6 +378,15 @@ function VisitForm({ patient, portalVisit, packageOptions, measurements, treadmi
             {isMcu && (
                 <Panel title="Paket MCU">
                     <div className="space-y-5">
+                        {selfPayOptions && (
+                            <label className={cn('flex cursor-pointer items-start gap-3 rounded-xl border px-4 py-3 text-sm', isSelfPay ? 'border-primary bg-primary-soft' : 'border-line')}>
+                                <input type="checkbox" checked={form.data.self_pay} onChange={(event) => toggleSelfPay(event.target.checked)} className="mt-0.5 h-4 w-4 accent-primary" />
+                                <span>
+                                    <span className="font-semibold text-navy">Bayar sendiri (tidak ditagihkan ke {companyName})</span>
+                                    <span className="block text-xs text-slate-500">Untuk paket di luar tanggungan perusahaan, mis. pasien mengambil 2 paket. Tagihan masuk Billing Pasien, bukan invoice perusahaan.</span>
+                                </span>
+                            </label>
+                        )}
                         <div className="grid gap-5 sm:grid-cols-2">
                             <FormField id="mcu_type" label="Jenis MCU" error={form.errors.mcu_type}>
                                 <select id="mcu_type" value={form.data.mcu_type} onChange={(event) => form.setData('mcu_type', event.target.value)} className={inputClass(form.errors.mcu_type)}>
@@ -371,6 +401,11 @@ function VisitForm({ patient, portalVisit, packageOptions, measurements, treadmi
                             <FormField id="mcu_package_id" label="Paket MCU" error={form.errors.mcu_package_id}>
                                 <select id="mcu_package_id" value={form.data.mcu_package_id} onChange={(event) => form.setData('mcu_package_id', event.target.value)} className={inputClass(form.errors.mcu_package_id)}>
                                     {options.length === 0 && <option value="">Belum ada paket aktif</option>}
+                                    {options.length > 0 && !packageOptions?.preselect && (
+                                        <option value="" disabled>
+                                            Pilih paket MCU
+                                        </option>
+                                    )}
                                     {options.map((option) => (
                                         <option key={option.id} value={option.id}>
                                             {option.name}
@@ -378,7 +413,14 @@ function VisitForm({ patient, portalVisit, packageOptions, measurements, treadmi
                                     ))}
                                 </select>
                                 <p className="text-xs text-slate-500">
-                                    {packageOptions?.contracted ? `Sesuai kontrak ${companyName}` : 'Perusahaan belum punya kontrak — paket umum'} · {genderLabel(patient.gender)}
+                                    {isSelfPay
+                                        ? 'Paket pribadi, harga umum'
+                                        : packageOptions?.contracted
+                                        ? `Sesuai kontrak ${companyName}`
+                                        : packageOptions?.preselect
+                                          ? 'Perusahaan belum punya kontrak — paket umum'
+                                          : 'Belum ada paket umum yang ditandai — pilih paket yang sesuai'}{' '}
+                                    · {genderLabel(patient.gender)}
                                 </p>
                             </FormField>
                         </div>
@@ -394,18 +436,15 @@ function VisitForm({ patient, portalVisit, packageOptions, measurements, treadmi
                             />
                         </FormField>
 
-                        <label className={cn('flex cursor-pointer items-start gap-3 rounded-xl border p-4 transition', form.data.include_treadmill ? 'border-primary bg-primary-soft' : 'border-line')}>
-                            <input type="checkbox" checked={form.data.include_treadmill} onChange={(event) => form.setData('include_treadmill', event.target.checked)} className="mt-0.5 h-4 w-4 accent-primary" />
-                            <span className="flex-1 text-sm">
-                                <span className="flex flex-wrap items-center justify-between gap-2 font-semibold text-navy">
-                                    Tambahan Treadmill
-                                    <span>{formatCurrency(treadmill.price)}</span>
-                                </span>
-                                <span className="mt-0.5 block text-xs text-slate-500">
-                                    {treadmill.suggested ? `Otomatis dicentang: umur ${treadmill.minAge} tahun ke atas.` : `Disarankan untuk umur ${treadmill.minAge} tahun ke atas.`} Tidak dikenai biaya bila paket sudah berisi treadmill.
-                                </span>
-                            </span>
-                        </label>
+                        {treadmillPrice !== null && (
+                            <AddonCheckbox
+                                checked={form.data.include_treadmill}
+                                onChange={(checked) => form.setData('include_treadmill', checked)}
+                                title="Tambahan Treadmill"
+                                price={treadmillPrice}
+                                hint={treadmill.suggested ? `Otomatis dicentang: umur ${treadmill.minAge} tahun ke atas.` : `Disarankan untuk umur ${treadmill.minAge} tahun ke atas.`}
+                            />
+                        )}
                     </div>
                 </Panel>
             )}
@@ -427,9 +466,10 @@ function VisitForm({ patient, portalVisit, packageOptions, measurements, treadmi
                                           '-'
                                       ),
                                   ],
-                                  ['Treadmill', form.data.include_treadmill ? formatCurrency(treadmill.price) : 'Tidak'],
+                                  ['Treadmill', treadmillIncluded ? 'Termasuk paket' : addsTreadmill ? formatCurrency(treadmillPrice) : 'Tidak'],
+                                  ['Visus', selected?.includesVisus ? 'Termasuk paket' : 'Tidak'],
                                   ['Total', formatCurrency(total)],
-                                  ['Penagihan', companyName ? `Invoice ke ${companyName}` : 'Pribadi'],
+                                  ['Penagihan', invoicedCompany ? `Invoice ke ${invoicedCompany}` : isSelfPay ? 'Dibayar pasien sendiri (Billing Pasien)' : 'Dibayar pasien'],
                                   ['Stasiun pemeriksaan', 'Disusun dari isi paket'],
                               ]
                             : [
@@ -447,5 +487,21 @@ function VisitForm({ patient, portalVisit, packageOptions, measurements, treadmi
                 </button>
             </Panel>
         </form>
+    );
+}
+
+/** Kotak centang pemeriksaan tambahan beserta harganya dari pengaturan paket. */
+function AddonCheckbox({ checked, onChange, title, price, hint }: { checked: boolean; onChange: (checked: boolean) => void; title: string; price: number; hint: string }) {
+    return (
+        <label className={cn('flex cursor-pointer items-start gap-3 rounded-xl border p-4 transition', checked ? 'border-primary bg-primary-soft' : 'border-line')}>
+            <input type="checkbox" checked={checked} onChange={(event) => onChange(event.target.checked)} className="mt-0.5 h-4 w-4 accent-primary" />
+            <span className="flex-1 text-sm">
+                <span className="flex flex-wrap items-center justify-between gap-2 font-semibold text-navy">
+                    {title}
+                    <span>{formatCurrency(price)}</span>
+                </span>
+                <span className="mt-0.5 block text-xs text-slate-500">{hint}</span>
+            </span>
+        </label>
     );
 }

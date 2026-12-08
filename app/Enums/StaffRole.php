@@ -5,14 +5,20 @@ namespace App\Enums;
 /**
  * Role tampilan CMS. Role akun di backend MEIDAC dipetakan ke salah satu role ini.
  *
- * Mengikuti file "role persiapan": fokus tahap ini Front Office & Poli MCU.
+ * Mengikuti file "role persiapan": Front Office, Poli MCU, dan Finance Klinik.
  * Super User menggantikan "Admin Klinik" dan dapat membuka semua menu.
+ * Manajemen Klinik sementara masih dipetakan ke Super User.
+ * Petugas unit penunjang (EKG, Treadmill, Spirometri, Audiometri, Radiologi, Visus, Lab) memakai
+ * role Nakes Penunjang (akun NURSE) atau Dokter Pembaca (akun DOCTOR ber-unitCode); unitnya dari unitCode akun (lihat StaffAccess).
  */
 enum StaffRole: string
 {
     case SuperUser = 'super_user';
     case FrontOffice = 'front_office';
     case PoliMcu = 'poli_mcu';
+    case Finance = 'finance';
+    case UnitNurse = 'nakes_penunjang';
+    case ReadingDoctor = 'dokter_pembaca';
 
     /**
      * Role akun backend → role tampilan.
@@ -23,8 +29,9 @@ enum StaffRole: string
         'SUPER_ADMIN' => self::SuperUser,
         'MANAGEMENT' => self::SuperUser,
         'REGISTRATION' => self::FrontOffice,
-        'FINANCE' => self::FrontOffice,
+        'FINANCE' => self::Finance,
         'DOCTOR' => self::PoliMcu,
+        'NURSE' => self::UnitNurse,
     ];
 
     /**
@@ -46,6 +53,9 @@ enum StaffRole: string
             self::SuperUser => 'Super User',
             self::FrontOffice => 'Front Office',
             self::PoliMcu => 'Poli MCU',
+            self::Finance => 'Finance Klinik',
+            self::UnitNurse => 'Nakes Penunjang',
+            self::ReadingDoctor => 'Dokter Pembaca',
         };
     }
 
@@ -58,6 +68,9 @@ enum StaffRole: string
             self::SuperUser => 'cms.dashboard',
             self::FrontOffice => 'cms.front-office.home',
             self::PoliMcu => 'cms.poli-mcu.home',
+            self::Finance => 'cms.finance.home',
+            self::UnitNurse => 'cms.units.nurse',
+            self::ReadingDoctor => 'cms.units.reading',
         };
     }
 

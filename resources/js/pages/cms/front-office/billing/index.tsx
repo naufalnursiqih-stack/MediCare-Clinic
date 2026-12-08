@@ -3,8 +3,9 @@ import { AlertTriangle, CheckCircle2, Eye, FileText, Wallet } from 'lucide-react
 import { useState } from 'react';
 
 import { EmptyState, Segmented, StatCard } from '@/components/cms/clinic-ui';
-import { Panel } from '@/components/cms/ui';
+import { DataTable, Panel } from '@/components/cms/ui';
 import { inputClass } from '@/components/form/input-styles';
+import { useCanManageInvoices } from '@/hooks/use-staff-access';
 import CmsLayout from '@/layouts/cms-layout';
 import { buttonClass } from '@/lib/cms';
 import { formatPeriod } from '@/lib/clinic';
@@ -49,6 +50,7 @@ export default function Billing({ period, periods, pending, invoices }: BillingP
     const initialTab = new URLSearchParams(window.location.search).get('tab') === 'invoices' ? 'invoices' : 'pending';
     const [tab, setTab] = useState<'pending' | 'invoices'>(initialTab);
     const issueAll = useForm({ company_ids: pending.map((company) => company.companyId), period });
+    const canManageInvoices = useCanManageInvoices();
 
     const sum = (rows: Invoice[]) => rows.reduce((total, invoice) => total + invoice.total, 0);
     const unpaid = invoices.filter((invoice) => invoice.status !== 'PAID');
@@ -57,9 +59,13 @@ export default function Billing({ period, periods, pending, invoices }: BillingP
     return (
         <CmsLayout
             title="Billing Perusahaan"
-            description="Tagihan direkap otomatis dari kunjungan MCU karyawan yang sudah selesai. Periksa, terbitkan invoice, lalu tandai lunas saat dibayar."
+            description={
+                canManageInvoices
+                    ? 'Tagihan direkap otomatis dari kunjungan MCU karyawan yang sudah selesai. Periksa, terbitkan invoice, lalu tandai lunas saat dibayar.'
+                    : 'Tagihan direkap otomatis dari kunjungan MCU karyawan yang sudah selesai. Penerbitan invoice & pencatatan pelunasan dilakukan oleh Finance.'
+            }
             actions={
-                <select value={period} onChange={(event) => router.get('/cms/front-office/billing', { period: event.target.value })} className={inputClass(undefined, 'w-56')}>
+                <select value={period} onChange={(event) => router.get('/cms/front-office/billing', { period: event.target.value })} className={inputClass(undefined, 'w-full sm:w-56')}>
                     {periods.map((value) => (
                         <option key={value} value={value}>
                             Periode: {formatPeriod(value)}
@@ -68,7 +74,7 @@ export default function Billing({ period, periods, pending, invoices }: BillingP
                 </select>
             }
         >
-            <div className="mb-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+            <div className="mb-4 grid grid-cols-2 gap-2 sm:mb-6 sm:gap-4 xl:grid-cols-4">
                 <StatCard icon={FileText} label="Belum ditagihkan" value={formatCurrency(pending.reduce((total, company) => total + company.total, 0))} hint={`${pending.length} perusahaan · ${formatPeriod(period)}`} />
                 <StatCard icon={Wallet} label="Menunggu pembayaran" value={formatCurrency(sum(unpaid))} hint={`${unpaid.length} invoice`} />
                 <StatCard icon={AlertTriangle} label="Jatuh tempo" value={formatCurrency(sum(overdue))} hint={`${overdue.length} invoice`} />
@@ -85,7 +91,7 @@ export default function Billing({ period, periods, pending, invoices }: BillingP
                             { value: 'invoices', label: `Invoice terbit (${invoices.length})` },
                         ]}
                     />
-                    {tab === 'pending' && pending.length > 0 && (
+                    {canManageInvoices && tab === 'pending' && pending.length > 0 && (
                         <button type="button" disabled={issueAll.processing} onClick={() => issueAll.post('/cms/front-office/billing')} className={cn(buttonClass.primary, 'ml-auto')}>
                             <FileText size={16} />
                             Terbitkan semua ({pending.length})
@@ -105,35 +111,31 @@ function PendingTable({ period, rows }: { period: string; rows: PendingCompany[]
     }
 
     return (
-        <div className="overflow-x-auto">
-            <table className="w-full min-w-[720px] text-left text-sm">
-                <thead>
-                    <tr className="border-b border-line text-xs tracking-wide text-slate-500 uppercase">
-                        <th className="px-3 py-3">Perusahaan</th>
-                        <th className="px-3 py-3 text-right">Peserta</th>
-                        <th className="px-3 py-3">Rincian</th>
-                        <th className="px-3 py-3 text-right">Total</th>
-                        <th className="px-3 py-3" />
-                    </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                    {rows.map((company) => (
-                        <tr key={company.companyId}>
-                            <td className="px-3 py-3 font-semibold text-navy">{company.companyName}</td>
-                            <td className="px-3 py-3 text-right">{company.participants}</td>
-                            <td className="px-3 py-3 text-xs text-slate-500">{company.lines.map((line) => `${line.quantity}× ${line.description.replace(/^MCU /, '')}`).join(' · ')}</td>
-                            <td className="px-3 py-3 text-right font-bold text-navy">{formatCurrency(company.total)}</td>
-                            <td className="px-3 py-3 text-right">
-                                <Link href={`/cms/front-office/billing/pratinjau/${company.companyId}?period=${period}`} className={buttonClass.secondary}>
-                                    <Eye size={15} />
-                                    Pratinjau
-                                </Link>
-                            </td>
-                        </tr>
-                    ))}
-                </tbody>
-            </table>
-        </div>
+        <DataTable
+            rows={rows}
+            rowKey={(company) => company.companyId}
+            columns={[
+                { label: 'Perusahaan', render: (company) => <span className="font-semibold text-navy">{company.companyName}</span> },
+                { label: 'Peserta', className: 'text-right', render: (company) => company.participants },
+                {
+                    label: 'Rincian',
+                    render: (company) => (
+                        <span className="text-xs text-slate-500">{company.lines.map((line) => `${line.quantity}× ${line.description.replace(/^MCU /, '')}`).join(' · ')}</span>
+                    ),
+                },
+                { label: 'Total', className: 'text-right', render: (company) => <span className="font-bold text-navy">{formatCurrency(company.total)}</span> },
+                {
+                    label: '',
+                    className: 'text-right',
+                    render: (company) => (
+                        <Link href={`/cms/front-office/billing/pratinjau/${company.companyId}?period=${period}`} className={buttonClass.secondary}>
+                            <Eye size={15} />
+                            Pratinjau
+                        </Link>
+                    ),
+                },
+            ]}
+        />
     );
 }
 
@@ -141,6 +143,8 @@ function InvoiceTable({ rows }: { rows: Invoice[] }) {
     if (rows.length === 0) {
         return <EmptyState>Belum ada invoice yang diterbitkan.</EmptyState>;
     }
+
+    const canManageInvoices = useCanManageInvoices();
 
     function markPaid(invoice: Invoice) {
         const paidAt = window.prompt(`Tanggal pembayaran ${invoice.number} (YYYY-MM-DD):`, localDate());
@@ -151,47 +155,40 @@ function InvoiceTable({ rows }: { rows: Invoice[] }) {
     }
 
     return (
-        <div className="overflow-x-auto">
-            <table className="w-full min-w-[860px] text-left text-sm">
-                <thead>
-                    <tr className="border-b border-line text-xs tracking-wide text-slate-500 uppercase">
-                        <th className="px-3 py-3">No. invoice</th>
-                        <th className="px-3 py-3">Perusahaan</th>
-                        <th className="px-3 py-3">Periode</th>
-                        <th className="px-3 py-3 text-right">Total</th>
-                        <th className="px-3 py-3">Jatuh tempo</th>
-                        <th className="px-3 py-3">Status</th>
-                        <th className="px-3 py-3" />
-                    </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                    {rows.map((invoice) => (
-                        <tr key={invoice.id}>
-                            <td className="px-3 py-3 font-mono text-xs">{invoice.number}</td>
-                            <td className="px-3 py-3 font-semibold text-navy">{invoice.companyName}</td>
-                            <td className="px-3 py-3">{formatPeriod(invoice.period)}</td>
-                            <td className="px-3 py-3 text-right font-bold text-navy">{formatCurrency(invoice.total)}</td>
-                            <td className="px-3 py-3">{formatLongDate(invoice.dueAt)}</td>
-                            <td className="px-3 py-3">
-                                <span className={cn('rounded-full px-2.5 py-1 text-xs font-semibold', invoiceStatus[invoice.status].className)}>{invoiceStatus[invoice.status].label}</span>
-                                {invoice.paidAt && <p className="mt-1 text-xs text-slate-500">{formatLongDate(invoice.paidAt)}</p>}
-                            </td>
-                            <td className="px-3 py-3">
-                                <div className="flex justify-end gap-2">
-                                    {invoice.status !== 'PAID' && (
-                                        <button type="button" onClick={() => markPaid(invoice)} className={buttonClass.secondary}>
-                                            Tandai lunas
-                                        </button>
-                                    )}
-                                    <Link href={`/cms/front-office/billing/${invoice.id}`} className={buttonClass.secondary}>
-                                        Lihat
-                                    </Link>
-                                </div>
-                            </td>
-                        </tr>
-                    ))}
-                </tbody>
-            </table>
-        </div>
+        <DataTable
+            rows={rows}
+            rowKey={(invoice) => invoice.id}
+            columns={[
+                { label: 'No. invoice', render: (invoice) => <span className="font-mono text-xs">{invoice.number}</span> },
+                { label: 'Perusahaan', render: (invoice) => <span className="font-semibold text-navy">{invoice.companyName}</span> },
+                { label: 'Periode', render: (invoice) => formatPeriod(invoice.period) },
+                { label: 'Total', className: 'text-right', render: (invoice) => <span className="font-bold text-navy">{formatCurrency(invoice.total)}</span> },
+                { label: 'Jatuh tempo', render: (invoice) => formatLongDate(invoice.dueAt) },
+                {
+                    label: 'Status',
+                    render: (invoice) => (
+                        <>
+                            <span className={cn('rounded-full px-2.5 py-1 text-xs font-semibold', invoiceStatus[invoice.status].className)}>{invoiceStatus[invoice.status].label}</span>
+                            {invoice.paidAt && <p className="mt-1 text-xs text-slate-500">{formatLongDate(invoice.paidAt)}</p>}
+                        </>
+                    ),
+                },
+                {
+                    label: '',
+                    render: (invoice) => (
+                        <div className="flex justify-end gap-2">
+                            {canManageInvoices && invoice.status !== 'PAID' && (
+                                <button type="button" onClick={() => markPaid(invoice)} className={buttonClass.secondary}>
+                                    Tandai lunas
+                                </button>
+                            )}
+                            <Link href={`/cms/front-office/billing/${invoice.id}`} className={buttonClass.secondary}>
+                                Lihat
+                            </Link>
+                        </div>
+                    ),
+                },
+            ]}
+        />
     );
 }

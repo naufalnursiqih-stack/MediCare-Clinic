@@ -2,6 +2,12 @@
 
 namespace App\Http\Controllers\Cms;
 
+use App\Enums\PriceChangeType;
+use App\Models\McuPackageAddon;
+use App\Services\Billing\PriceChangeRecorder;
+use App\Services\Meidac\CodeGenerator;
+use App\Services\Meidac\CompanyCodeGenerator;
+use App\Services\Meidac\MeidacApi;
 use App\Services\Meidac\MeidacApiException;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -18,6 +24,11 @@ class CompanyController extends CmsController
 
     private const COOPERATION_TYPES = ['MOU', 'NON_MOU'];
 
+    public function __construct(MeidacApi $api, private readonly CompanyCodeGenerator $codes)
+    {
+        parent::__construct($api);
+    }
+
     /**
      * GET /api/v1/companies
      */
@@ -33,7 +44,13 @@ class CompanyController extends CmsController
 
     public function create(): Response
     {
-        return Inertia::render('cms/companies/form', ['company' => null]);
+        $existingCodes = $this->codes->existingCodes();
+
+        return Inertia::render('cms/companies/form', [
+            'company' => null,
+            'suggestedCode' => $this->codes->next($existingCodes),
+            'usedCodes' => $existingCodes,
+        ]);
     }
 
     /**
@@ -41,7 +58,7 @@ class CompanyController extends CmsController
      */
     public function store(Request $request): RedirectResponse
     {
-        $response = $this->api->post('companies', $this->validated($request));
+        $response = $this->api->post('companies', $this->validated($request, $this->codes->existingCodes()));
         Inertia::flash('success', $response->message ?: 'Perusahaan berhasil ditambahkan.');
 
         $id = $response->array()['id'] ?? null;
@@ -69,18 +86,28 @@ class CompanyController extends CmsController
         return Inertia::render('cms/companies/show', [
             'company' => $responses['company']->array(),
             'companyPackages' => $responses['packages']->array(),
-            'availablePackages' => Inertia::defer(fn () => rescue(
-                fn () => $this->api->cachedGet('mcu-packages', ['status' => 'ACTIVE', 'limit' => 100])->array(),
-                [],
-                false,
-            )),
+            // Paket khusus milik perusahaan lain tidak bisa dipilih.
+            'availablePackages' => Inertia::defer(function () use ($company) {
+                $ownedByOthers = McuPackageAddon::packageIdsOwnedByOthers($company);
+                $packages = rescue(
+                    fn () => McuPackageController::withoutArchived(['items' => $this->api->cachedGet('mcu-packages', ['status' => 'ACTIVE', 'limit' => 100])->array(), 'meta' => []])['items'],
+                    [],
+                    false,
+                );
+
+                return array_values(array_filter($packages, fn (array $package) => ! in_array((int) ($package['id'] ?? 0), $ownedByOthers, true)));
+            }),
         ]);
     }
 
     public function edit(int $company): Response
     {
+        $current = $this->api->get("companies/{$company}")->array();
+
         return Inertia::render('cms/companies/form', [
-            'company' => $this->api->get("companies/{$company}")->array(),
+            'company' => $current,
+            'suggestedCode' => null,
+            'usedCodes' => $this->codes->codesExcept($current['code'] ?? null),
         ]);
     }
 
@@ -89,7 +116,8 @@ class CompanyController extends CmsController
      */
     public function update(Request $request, int $company): RedirectResponse
     {
-        $response = $this->api->patch("companies/{$company}", $this->validated($request));
+        $current = $this->api->get("companies/{$company}")->array();
+        $response = $this->api->patch("companies/{$company}", $this->validated($request, $this->codes->codesExcept($current['code'] ?? null)));
         Inertia::flash('success', $response->message ?: 'Data perusahaan diperbarui.');
 
         return to_route('cms.companies.show', $company);
@@ -111,7 +139,7 @@ class CompanyController extends CmsController
     /**
      * PUT /api/v1/companies/{id}/mcu-packages
      */
-    public function syncPackages(Request $request, int $company): RedirectResponse
+    public function syncPackages(Request $request, int $company, PriceChangeRecorder $recorder): RedirectResponse
     {
         $data = $request->validate([
             'packages' => ['present', 'array'],
@@ -123,19 +151,35 @@ class CompanyController extends CmsController
             'packages.*.effectiveUntil' => ['nullable', 'date', 'after_or_equal:packages.*.effectiveFrom'],
         ]);
 
+        $before = collect(rescue(fn () => $this->api->get("companies/{$company}/mcu-packages")->array(), [], false))
+            ->filter(fn ($row) => is_array($row))
+            ->keyBy(fn (array $row) => (int) ($row['mcuPackageId'] ?? $row['mcuPackage']['id'] ?? $row['package']['id'] ?? 0));
+
         $response = $this->api->put("companies/{$company}/mcu-packages", $data);
+
+        $companyName = rescue(fn () => $this->api->get("companies/{$company}")->array()['name'] ?? null, null, false) ?? 'Perusahaan #'.$company;
+
+        foreach ($data['packages'] as $row) {
+            $previous = $before->get((int) $row['mcuPackageId']);
+
+            if ($previous !== null) {
+                $packageName = $previous['mcuPackage']['name'] ?? $previous['package']['name'] ?? 'Paket #'.$row['mcuPackageId'];
+                $recorder->record(PriceChangeType::CompanyPackage, "{$companyName} · {$packageName}", $previous['customPrice'] ?? null, $row['customPrice'] ?? null, 'Diubah dari halaman perusahaan', (int) $row['mcuPackageId'], $company);
+            }
+        }
         Inertia::flash('success', $response->message ?: 'Paket MCU perusahaan berhasil disimpan.');
 
         return to_route('cms.companies.show', $company);
     }
 
     /**
+     * @param  array<int, string>  $usedCodes  kode perusahaan lain yang sudah terpakai
      * @return array<string, mixed>
      */
-    private function validated(Request $request): array
+    private function validated(Request $request, array $usedCodes): array
     {
-        return $request->validate([
-            'code' => ['required', 'string', 'max:50'],
+        $data = $request->validate([
+            'code' => CodeGenerator::uniqueRule($usedCodes, 'Kode perusahaan sudah terpakai. Gunakan kode lain.'),
             'name' => ['required', 'string', 'max:255'],
             'address' => ['required', 'string'],
             'phone' => ['required', 'string', 'max:30'],
@@ -149,5 +193,7 @@ class CompanyController extends CmsController
             'cooperationNotes' => ['nullable', 'string'],
             'status' => ['required', Rule::in(self::STATUSES)],
         ]);
+
+        return [...$data, 'code' => strtoupper(trim($data['code']))];
     }
 }

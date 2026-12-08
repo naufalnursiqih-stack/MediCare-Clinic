@@ -39,7 +39,7 @@ type ResumeProps = {
 export default function Resume({ ready, decidedToday, visit, fitStatuses, restrictionOptions, followUpPolis }: ResumeProps) {
     return (
         <CmsLayout title="Resume & Fit to Work" description="Hasil tiap stasiun terkumpul otomatis. Sistem memberi usulan — keputusan akhir tetap di dokter.">
-            <div className="grid gap-6 xl:grid-cols-[320px_1fr]">
+            <div className="grid gap-4 sm:gap-6 xl:grid-cols-[320px_1fr]">
                 <div className="space-y-6">
                     <Panel title={`Siap resume (${ready.length})`}>
                         {ready.length === 0 ? (

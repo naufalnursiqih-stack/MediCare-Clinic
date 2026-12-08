@@ -90,7 +90,7 @@ class ConsultationController extends Controller
 
         $next = PatientVisit::query()
             ->queuedToday()
-            ->where('purpose', VisitPurpose::General)
+            ->whereIn('purpose', VisitPurpose::seenByGeneralDoctor())
             ->where('status', VisitStatus::Waiting)
             ->orderBy('queue_sequence')
             ->first();
@@ -99,11 +99,11 @@ class ConsultationController extends Controller
     }
 
     /**
-     * Hanya kunjungan Pelayanan Umum yang sudah diverifikasi Front Office yang bisa diperiksa dokter.
+     * Hanya kunjungan Pelayanan Umum/Kontrol yang sudah diverifikasi Front Office yang bisa diperiksa dokter.
      */
     private function ensureReadyForDoctor(PatientVisit $visit): void
     {
-        abort_unless($visit->isGeneral(), 404);
+        abort_unless(in_array($visit->purpose, VisitPurpose::seenByGeneralDoctor(), true), 404);
         abort_unless(in_array($visit->status, VisitStatus::queued(), true), 404);
     }
 

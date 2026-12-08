@@ -40,7 +40,7 @@ return [
     | dan pemeriksaan diambil dari API ini lewat App\Services\Meidac\MeidacApi.
     */
     'meidac' => [
-        'url' => env('MEIDAC_API_URL', 'https://be-dev-meidacv1-kuc4.vercel.app'),
+        'url' => env('MEIDAC_API_URL', 'https://meidac.ftr-lab.web.id'),
         'timeout' => (int) env('MEIDAC_API_TIMEOUT', 20),
     ],
 

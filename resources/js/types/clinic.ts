@@ -3,11 +3,19 @@
  * Bentuknya mengikuti App\Http\Resources\VisitResource dan controller Front Office / Poli MCU.
  */
 
-export type StaffRole = 'super_user' | 'front_office' | 'poli_mcu';
+export type StaffRole = 'super_user' | 'front_office' | 'poli_mcu' | 'finance' | 'nakes_penunjang' | 'dokter_pembaca';
 
 export type VisitPurpose = 'MCU' | 'GENERAL' | 'CONTROL';
 export type VisitStatus = 'WAITING_CONSENT' | 'WAITING_REGISTRATION' | 'WAITING' | 'IN_PROGRESS' | 'DONE';
-export type StationStatus = 'WAITING' | 'IN_PROGRESS' | 'DONE';
+export type StationStatus = 'WAITING' | 'IN_PROGRESS' | 'AWAITING_READING' | 'DONE';
+
+/** Penempatan unit penunjang petugas yang login (Super User: semua unit). */
+export type UnitAccess = {
+    position: 'NAKES' | 'DOKTER' | null;
+    stations: string[];
+    canNurse: boolean;
+    canRead: boolean;
+};
 export type ResultFlag = 'NORMAL' | 'ATTENTION' | 'CRITICAL';
 export type FitStatus = 'FIT' | 'FIT_WITH_NOTE' | 'TEMPORARY_UNFIT' | 'UNFIT';
 export type WorkArea = 'SURFACE' | 'UNDERGROUND';
@@ -23,6 +31,8 @@ export type VisitStation = {
     result: string | null;
     flag: ResultFlag | null;
     recordedBy: string | null;
+    /** Petugas/dokter yang sedang memeriksa (diisi saat stasiun dimulai). */
+    performedBy?: string | null;
     startedAt: string | null;
     finishedAt: string | null;
 };
@@ -58,6 +68,8 @@ export type Visit = {
     packagePrice: number | null;
     includesTreadmill: boolean;
     treadmillPrice: number | null;
+    includesVisus: boolean;
+    visusPrice: number | null;
     /** Tarif konsultasi Pelayanan Umum (dibayar pasien). */
     consultationFee: number | null;
     totalPrice: number | null;
@@ -93,6 +105,24 @@ export type PackageOption = {
     name: string;
     price: number;
     normalPrice: number;
+    /** Harga tambahan Treadmill; null = tidak tersedia untuk paket ini. */
+    addons: { treadmill: number | null };
+    /** Paket berisi pemeriksaan Visus (dicentang di checklist paket). */
+    includesVisus: boolean;
+    /** Paket sudah berisi pemeriksaan Treadmill (tanpa biaya tambahan). */
+    includesTreadmill: boolean;
+};
+
+/** Pengaturan lokal per paket MCU: Treadmill (tambahan berbayar) & Visus (bagian checklist paket). */
+export type PackageAddons = {
+    treadmillEnabled: boolean;
+    treadmillPrice: number | null;
+    visusEnabled: boolean;
+    /** Paket umum/perorangan: ditawarkan ke pasien yang perusahaannya tidak punya kontrak. */
+    isGeneral: boolean;
+    /** Paket khusus milik satu perusahaan (tidak ditawarkan ke perusahaan lain / pasien perorangan). */
+    ownerCompanyId: number | null;
+    ownerCompanyName: string | null;
 };
 
 export type Option = {

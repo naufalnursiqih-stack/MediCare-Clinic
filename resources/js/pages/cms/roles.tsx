@@ -10,7 +10,7 @@ export default function Roles() {
             title="Peta Role"
             description="Role akun di backend MEIDAC dipetakan ke tampilan CMS. Admin Klinik diganti Super User; tahap ini fokus pada Front Office dan Poli MCU."
         >
-            <div className="grid gap-6 lg:grid-cols-2">
+            <div className="grid gap-4 sm:gap-6 lg:grid-cols-2">
                 {staffRoleMap.map((role) => (
                     <Panel key={role.unit}>
                         <div className="mb-3 flex flex-wrap items-center gap-2">

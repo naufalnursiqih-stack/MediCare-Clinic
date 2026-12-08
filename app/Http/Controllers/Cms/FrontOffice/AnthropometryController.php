@@ -2,6 +2,8 @@
 
 namespace App\Http\Controllers\Cms\FrontOffice;
 
+use App\Enums\VisitPurpose;
+use App\Enums\VisitStatus;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\VisitResource;
 use App\Models\PatientVisit;
@@ -35,10 +37,33 @@ class AnthropometryController extends Controller
     {
         abort_unless($visit->isMcu() || $visit->isGeneral(), 404);
 
-        $data = $request->validate(Anthropometry::rules(), Anthropometry::messages());
+        $data = $request->validate([...Anthropometry::rules(), 'next' => ['sometimes', 'boolean']], Anthropometry::messages());
         $this->anthropometry->record($visit, $data, $session->name('cms'));
+        $message = "Antropometri {$visit->patient_name} tersimpan.";
 
-        Inertia::flash('success', "Antropometri {$visit->patient_name} tersimpan.");
+        // "Simpan & ukur berikutnya": pasien hari ini berikutnya yang belum diukur, tanpa kembali ke antrean.
+        if ($request->boolean('next')) {
+            $next = PatientVisit::query()
+                ->queuedToday()
+                ->whereIn('purpose', [VisitPurpose::Mcu, VisitPurpose::General])
+                ->where('status', '!=', VisitStatus::Done)
+                ->whereKeyNot($visit->id)
+                ->with('examination')
+                ->orderBy('purpose')
+                ->orderBy('queue_sequence')
+                ->get()
+                ->first(fn (PatientVisit $candidate) => ! $candidate->examination?->hasMeasurements());
+
+            if ($next !== null) {
+                Inertia::flash('success', "{$message} Lanjut: {$next->queue_number} {$next->patient_name}.");
+
+                return to_route('cms.front-office.anthropometry.edit', $next);
+            }
+
+            $message .= ' Semua pasien hari ini sudah diukur.';
+        }
+
+        Inertia::flash('success', $message);
 
         return to_route('cms.front-office.queue');
     }

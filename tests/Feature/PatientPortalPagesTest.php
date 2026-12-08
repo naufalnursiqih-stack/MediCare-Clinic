@@ -2,6 +2,8 @@
 
 namespace Tests\Feature;
 
+use App\Enums\McuStation;
+use App\Enums\StationStatus;
 use App\Enums\VisitPurpose;
 use App\Enums\VisitStatus;
 use App\Models\PatientPhoto;
@@ -275,6 +277,56 @@ class PatientPortalPagesTest extends TestCase
         $this->assertSame(VisitStatus::InProgress, $visit->refresh()->status);
     }
 
+    public function test_queue_page_shows_mcu_journey_steps_from_stations(): void
+    {
+        $this->fakePatientProfile();
+        $visit = PatientVisit::factory()->forPatient(7)->create([
+            'source' => PatientVisit::SOURCE_FRONT_OFFICE,
+            'status' => VisitStatus::InProgress,
+            'queue_number' => 'M-002',
+        ]);
+        $visit->stations()->createMany([
+            ['station' => McuStation::Physical, 'sequence' => 1, 'status' => StationStatus::Done],
+            ['station' => McuStation::Laboratory, 'sequence' => 2, 'status' => StationStatus::InProgress],
+            ['station' => McuStation::Spirometry, 'sequence' => 3, 'status' => StationStatus::Waiting],
+        ]);
+
+        $this->withPatientSession()
+            ->get('/antrian?visitId='.$visit->id)
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('queue')
+                ->missing('measurements')
+                ->has('steps', 6)
+                ->where('steps.0.key', 'registration')
+                ->where('steps.0.state', 'done')
+                ->where('steps.1.state', 'done')
+                ->where('steps.2.label', 'Pemeriksaan Fisik')
+                ->where('steps.2.state', 'done')
+                ->where('steps.3.label', 'Laboratorium')
+                ->where('steps.3.state', 'current')
+                ->where('steps.4.state', 'upcoming')
+                ->where('steps.5.key', 'resume')
+                ->where('steps.5.state', 'upcoming'));
+    }
+
+    public function test_queue_page_marks_registration_as_current_step_before_front_office_verifies(): void
+    {
+        $this->fakePatientProfile();
+        $visit = PatientVisit::factory()->forPatient(7)->create([
+            'purpose' => VisitPurpose::General,
+            'status' => VisitStatus::WaitingRegistration,
+        ]);
+
+        $this->withPatientSession()
+            ->get('/antrian?visitId='.$visit->id)
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('queue')
+                ->where('steps.0.state', 'current')
+                ->where('steps.2.key', 'doctor')
+                ->where('steps.2.state', 'upcoming')
+                ->where('steps.3.key', 'payment'));
+    }
+
     public function test_saving_consents_assigns_a_queue_number_per_service(): void
     {
         $this->fakePatientProfile();
@@ -298,7 +350,7 @@ class PatientPortalPagesTest extends TestCase
             ->assertInertia(fn (Assert $page) => $page->component('queue')->where('queueNumber', 'M-001'));
     }
 
-    public function test_queue_page_shows_anthropometry_once_front_office_measures_it(): void
+    public function test_queue_page_marks_vitals_step_done_once_front_office_measures_it(): void
     {
         $this->fakePatientProfile();
         $visit = PatientVisit::factory()->forPatient(7)->create([
@@ -309,18 +361,16 @@ class PatientPortalPagesTest extends TestCase
 
         $this->withPatientSession()
             ->get('/antrian?visitId='.$visit->id)
-            ->assertInertia(fn (Assert $page) => $page->where('measurements', null)->where('measuredAt', null));
+            ->assertInertia(fn (Assert $page) => $page->where('steps.1.key', 'vitals')->where('steps.1.state', 'upcoming'));
 
         $visit->examination()->create(['height_cm' => 168, 'weight_kg' => 65, 'systolic' => 118, 'diastolic' => 76, 'measured_at' => now()]);
 
         $this->withPatientSession()
             ->get('/antrian?visitId='.$visit->id)
             ->assertInertia(fn (Assert $page) => $page
-                ->where('measurements.systolic', 118)
-                ->where('measurements.diastolic', 76)
-                ->whereNot('measuredAt', null)
-                ->reloadOnly(['measurements', 'status'], fn (Assert $reload) => $reload
-                    ->where('measurements.systolic', 118)
+                ->where('steps.1.state', 'done')
+                ->reloadOnly(['steps', 'status'], fn (Assert $reload) => $reload
+                    ->where('steps.1.state', 'done')
                     ->missing('visitId')));
     }
 
@@ -346,6 +396,17 @@ class PatientPortalPagesTest extends TestCase
             ->get('/profil')
             ->assertRedirect('/login')
             ->assertSessionMissing('meidac.patient');
+    }
+
+    public function test_profile_visit_history_keeps_the_local_visit_date(): void
+    {
+        $this->travelTo(now()->setTimezone('Asia/Makassar')->setTime(7, 30));
+        Http::fake([self::API.'/patients/me' => Http::response($this->envelope(['id' => 7, 'fullName' => 'Andi Pratama']))]);
+        PatientVisit::factory()->forPatient(7)->create(['visit_date' => today()]);
+
+        $this->withPatientSession()
+            ->get('/profil')
+            ->assertInertia(fn (Assert $page) => $page->where('visits.0.visit_date', today()->toDateString()));
     }
 
     public function test_profile_update_is_sent_to_backend(): void

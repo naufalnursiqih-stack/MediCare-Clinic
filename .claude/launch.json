@@ -6,6 +6,19 @@
             "runtimeExecutable": "php",
             "runtimeArgs": ["artisan", "serve", "--port=8000"],
             "port": 8000
+        },
+        {
+            "name": "meidac-mock-api",
+            "runtimeExecutable": "php",
+            "runtimeArgs": ["-S", "127.0.0.1:8001", "C:/Users/user/AppData/Local/Temp/claude/f4a286ad0f33aaac/97854258-1c69-45c2-9533-41f47afab8e8/scratchpad/mock-api/index.php"],
+            "port": 8001
+        },
+        {
+            "name": "meidac-with-mock",
+            "runtimeExecutable": "php",
+            "runtimeArgs": ["artisan", "serve", "--port=8002"],
+            "env": { "MEIDAC_API_URL": "http://127.0.0.1:8001", "CACHE_STORE": "array" },
+            "port": 8002
         }
     ]
 }

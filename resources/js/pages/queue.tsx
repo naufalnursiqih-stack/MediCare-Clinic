@@ -1,13 +1,11 @@
 import { Head, usePoll } from '@inertiajs/react';
-import { Activity, CheckCircle2, ClipboardCheck, Clock3, Info, MapPin, Ticket, type LucideIcon } from 'lucide-react';
+import { Check, CheckCircle2, ClipboardCheck, Clock3, Info, MapPin, Ticket, type LucideIcon } from 'lucide-react';
 
-import { AnthropometrySummary } from '@/components/cms/anthropometry';
 import PortalFooter from '@/components/portal-footer';
 import PatientLayout from '@/layouts/patient-layout';
-import { formatLongDate } from '@/lib/utils';
-import type { Measurements } from '@/types/clinic';
+import { cn, formatLongDate } from '@/lib/utils';
 
-/** Antropometri & status diperbarui otomatis selama pasien membuka halaman antrean. */
+/** Status & tahapan langkah pasien diperbarui otomatis selama halaman antrean dibuka. */
 const REFRESH_INTERVAL_MS = 5000;
 
 type NextStep = {
@@ -78,13 +76,18 @@ type QueueProps = {
     queueNumber: string | null;
     visitDate: string;
     status: VisitStage;
-    gender: string | null;
-    measurements: Measurements | null;
-    measuredAt: string | null;
+    steps: JourneyStep[];
 };
 
-export default function Queue({ visitId, purpose, queueNumber, visitDate, status, gender, measurements, measuredAt }: QueueProps) {
-    usePoll(REFRESH_INTERVAL_MS, { only: ['status', 'queueNumber', 'measurements', 'measuredAt'] });
+type JourneyStep = {
+    key: string;
+    label: string;
+    hint: string;
+    state: 'done' | 'current' | 'upcoming';
+};
+
+export default function Queue({ visitId, purpose, queueNumber, visitDate, status, steps }: QueueProps) {
+    usePoll(REFRESH_INTERVAL_MS, { only: ['status', 'queueNumber', 'steps'] });
 
     const serviceName = purpose === 'MCU' ? 'Medical Check Up' : 'Pelayanan Umum';
     const stages = purpose === 'GENERAL' ? generalStageInfo : stageInfo;
@@ -126,32 +129,7 @@ export default function Queue({ visitId, purpose, queueNumber, visitDate, status
                     </div>
 
                     <div className="p-5 sm:p-8">
-                        <div className="flex items-center justify-center gap-2 rounded-xl border border-blue-100 bg-blue-50 px-4 py-3">
-                            <span className="relative flex h-2.5 w-2.5">
-                                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-blue-400 opacity-50" />
-                                <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-sky" />
-                            </span>
-                            <span className="text-sm font-semibold text-ink">{stage.label}</span>
-                        </div>
-
-                        <div className="mt-6 rounded-xl border border-slate-200 p-4">
-                            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                                <h3 className="flex items-center gap-2 text-base font-bold text-ink">
-                                    <Activity size={18} className="text-royal" />
-                                    Antropometri
-                                </h3>
-                                <span className="flex items-center gap-1.5 text-xs text-slate-400">
-                                    <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" />
-                                    Diperbarui otomatis
-                                    {measuredAt && ` · diukur ${new Date(measuredAt).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}`}
-                                </span>
-                            </div>
-                            <AnthropometrySummary
-                                data={measurements}
-                                gender={gender}
-                                emptyMessage="Belum diukur. Tinggi badan, berat badan, dan tekanan darah akan tampil di sini setelah diukur petugas Front Office."
-                            />
-                        </div>
+                        <JourneySteps steps={steps} />
 
                         <div className="mt-6 rounded-xl border border-slate-200 p-4">
                             <p className="text-xs font-medium text-slate-500">ID Kunjungan</p>
@@ -198,5 +176,51 @@ export default function Queue({ visitId, purpose, queueNumber, visitDate, status
                 <PortalFooter />
             </div>
         </PatientLayout>
+    );
+}
+
+/**
+ * Daftar centang pemeriksaan pasien. Tanpa nomor/garis urutan: pasien bisa diarahkan
+ * ke ruangan mana saja yang sedang kosong.
+ */
+function JourneySteps({ steps }: { steps: JourneyStep[] }) {
+    const doneCount = steps.filter((step) => step.state === 'done').length;
+
+    return (
+        <div className="rounded-xl border border-slate-200 p-4 sm:p-5">
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-base font-bold text-ink">Tahapan Pemeriksaan</h3>
+                <span className="flex items-center gap-1.5 text-xs text-slate-400">
+                    <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" />
+                    {doneCount} dari {steps.length} selesai · diperbarui otomatis
+                </span>
+            </div>
+
+            <ul className="divide-y divide-slate-100">
+                {steps.map((step) => (
+                    <li key={step.key} className="flex items-center gap-3 py-3 first:pt-0 last:pb-0">
+                        <span
+                            className={cn(
+                                'flex h-6 w-6 shrink-0 items-center justify-center rounded-full',
+                                step.state === 'done' && 'bg-emerald-500 text-white',
+                                step.state === 'current' && 'bg-blue-50 ring-2 ring-sky',
+                                step.state === 'upcoming' && 'border-2 border-slate-200 bg-white',
+                            )}
+                        >
+                            {step.state === 'done' && <Check size={14} strokeWidth={3} />}
+                            {step.state === 'current' && <span className="h-2 w-2 animate-pulse rounded-full bg-sky" />}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                            <p className={cn('text-sm font-semibold', step.state === 'upcoming' ? 'text-slate-500' : 'text-ink')}>{step.label}</p>
+                            {step.hint && <p className="mt-0.5 text-xs text-slate-400">{step.hint}</p>}
+                        </div>
+                        {step.state === 'current' && (
+                            <span className="shrink-0 rounded-full bg-blue-50 px-2.5 py-1 text-xs font-semibold text-sky">Sedang berjalan</span>
+                        )}
+                        {step.state === 'done' && <span className="shrink-0 text-xs font-semibold text-emerald-600">Selesai</span>}
+                    </li>
+                ))}
+            </ul>
+        </div>
     );
 }

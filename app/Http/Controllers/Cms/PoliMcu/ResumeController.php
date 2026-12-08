@@ -6,8 +6,10 @@ use App\Enums\FitStatus;
 use App\Enums\VisitStatus;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\VisitResource;
+use App\Models\ControlSchedule;
 use App\Models\FitToWorkResult;
 use App\Models\PatientVisit;
+use App\Services\Clinic\PatientBoard;
 use App\Services\Mcu\FitToWorkAdvisor;
 use App\Services\Mcu\McuQueue;
 use App\Support\ApiSession;
@@ -48,7 +50,7 @@ class ResumeController extends Controller
             'visit' => $visit ? $this->detail($visit) : null,
             'fitStatuses' => collect(FitStatus::cases())->map(fn (FitStatus $status) => ['value' => $status->value, 'label' => $status->label()]),
             'restrictionOptions' => FitToWorkAdvisor::RESTRICTIONS,
-            'followUpPolis' => ['Poli THT', 'Poli Jantung', 'Poli Penyakit Dalam', 'Poli Gigi', 'Poli Mata', 'Poli Umum'],
+            'followUpPolis' => PatientBoard::CONTROL_POLIS,
         ]);
     }
 
@@ -85,6 +87,7 @@ class ResumeController extends Controller
             ]);
 
             $visit->update(['status' => VisitStatus::Done, 'finished_at' => now()]);
+            $this->syncFollowUpControl($visit, $data['follow_up_poli'] ?? null, $session->name('cms'));
         });
 
         Inertia::flash('success', "Sertifikat {$decision->label()} diterbitkan untuk {$visit->patient_name}.");
@@ -92,6 +95,38 @@ class ResumeController extends Controller
         $next = $this->queue->readyForResume($this->queue->today())->first();
 
         return $next ? to_route('cms.poli-mcu.resume', $next) : to_route('cms.poli-mcu.resume');
+    }
+
+    /**
+     * Rujukan Fit to Work otomatis masuk Daftar Kontrol Pasien; dihapus bila rujukan dibatalkan (selama belum check-in).
+     */
+    private function syncFollowUpControl(PatientVisit $visit, ?string $poli, ?string $staffName): void
+    {
+        $schedule = ControlSchedule::query()->where('source_visit_id', $visit->id)->first();
+
+        if ($poli === null) {
+            if ($schedule !== null && $schedule->patient_visit_id === null) {
+                $schedule->delete();
+            }
+
+            return;
+        }
+
+        if ($schedule?->patient_visit_id !== null) {
+            return;
+        }
+
+        ControlSchedule::updateOrCreate(['source_visit_id' => $visit->id], [
+            'patient_id' => $visit->patient_id,
+            'patient_name' => (string) $visit->patient_name,
+            'medical_record_number' => $visit->medical_record_number,
+            'phone' => $visit->phone,
+            'poli' => $poli,
+            'control_date' => today()->addDays(self::FOLLOW_UP_DAYS),
+            'reason' => 'Tindak lanjut hasil MCU',
+            'source' => ControlSchedule::SOURCE_FIT_TO_WORK,
+            'created_by' => $staffName,
+        ]);
     }
 
     /**

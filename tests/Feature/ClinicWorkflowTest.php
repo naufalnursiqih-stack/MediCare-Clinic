@@ -5,17 +5,21 @@ namespace Tests\Feature;
 use App\Enums\FitStatus;
 use App\Enums\InvoiceStatus;
 use App\Enums\McuStation;
+use App\Enums\PaymentMethod;
 use App\Enums\ResultFlag;
 use App\Enums\StationStatus;
 use App\Enums\VisitPurpose;
 use App\Enums\VisitStatus;
 use App\Models\CompanyInvoice;
+use App\Models\ControlSchedule;
 use App\Models\McuBatch;
+use App\Models\McuPackageAddon;
 use App\Models\PatientPhoto;
 use App\Models\PatientVisit;
 use App\Models\VisitStation;
 use App\Services\Mcu\ExaminationForm;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Client\Factory as HttpFactory;
 use Illuminate\Http\Client\Request;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Http;
@@ -77,7 +81,7 @@ class ClinicWorkflowTest extends TestCase
         $this->assertSame('1100000.00', $visit->package_price);
         $this->assertSame('PT.A', $visit->company_name);
         $this->assertSame(
-            [McuStation::Physical, McuStation::Laboratory, McuStation::Narcotics, McuStation::Radiology],
+            [McuStation::Physical, McuStation::Laboratory, McuStation::Radiology],
             $visit->stations->pluck('station')->all(),
         );
 
@@ -116,6 +120,171 @@ class ClinicWorkflowTest extends TestCase
             ->assertInertia(fn (Assert $page) => $page
                 ->where('pending.0.total', 1600000)
                 ->where('pending.0.lines.1.description', 'Tambahan Treadmill'));
+    }
+
+    public function test_package_treadmill_price_and_checked_visus_set_route_and_bill(): void
+    {
+        McuPackageAddon::factory()->create(['mcu_package_id' => 1, 'treadmill_price' => 450000, 'visus_enabled' => true]);
+
+        $this->asStaff('REGISTRATION')
+            ->get('/cms/front-office/pendaftaran?patient=7')
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('packageOptions.options.0.addons', ['treadmill' => 450000])
+                ->where('packageOptions.options.0.includesVisus', true));
+
+        $this->asStaff('REGISTRATION')->post('/cms/front-office/pendaftaran', [...$this->mcuRegistration(), 'include_treadmill' => true]);
+
+        // Visus bagian dari isi paket: stasiun ada, tanpa biaya tambahan.
+        $visit = PatientVisit::with('stations')->sole();
+        $this->assertSame('450000.00', $visit->treadmill_price);
+        $this->assertTrue($visit->includes_visus);
+        $this->assertNull($visit->visus_price);
+        $this->assertSame(1550000.0, $visit->totalPrice());
+        $this->assertSame(
+            [McuStation::Physical, McuStation::Eye, McuStation::Laboratory, McuStation::Radiology, McuStation::Treadmill],
+            $visit->stations->pluck('station')->all(),
+        );
+
+        $visit->update(['status' => VisitStatus::Done]);
+
+        $this->asStaff('FINANCE')
+            ->get('/cms/front-office/billing?period='.now()->format('Y-m'))
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('pending.0.total', 1550000)
+                ->has('pending.0.lines', 2)
+                ->where('pending.0.lines.1.description', 'Tambahan Treadmill'));
+    }
+
+    public function test_package_that_contains_treadmill_is_flagged_and_not_charged_extra(): void
+    {
+        // Paket 1 (paket kontrak PT.A untuk peserta laki-laki) berisi pemeriksaan treadmill.
+        Http::swap(new HttpFactory(app('events')));
+        Http::fake([
+            self::API.'/cms/patients/7' => Http::response($this->envelope($this->patient())),
+            self::API.'/cms/patients*' => Http::response([...$this->envelope([$this->patient()]), 'meta' => ['page' => 1, 'limit' => 8, 'total' => 1, 'totalPages' => 1]]),
+            self::API.'/companies/1/mcu-packages' => Http::response($this->envelope([
+                ['mcuPackageId' => 1, 'customPrice' => 1100000, 'status' => 'ACTIVE', 'mcuPackage' => ['id' => 1, 'code' => 'KMU01', 'name' => 'KMU01 CAV MALE', 'price' => 1250000]],
+                ['mcuPackageId' => 2, 'customPrice' => null, 'status' => 'ACTIVE', 'mcuPackage' => ['id' => 2, 'code' => 'KMU01', 'name' => 'KMU01 CAV FEMALE', 'price' => 1250000]],
+            ])),
+            self::API.'/mcu-packages/1' => Http::response($this->envelope([
+                'id' => 1,
+                'examinations' => [['name' => 'Treadmill Test', 'category' => ['name' => 'Treadmill', 'unit' => ['name' => 'TREADMILL']]]],
+            ])),
+            self::API.'/mcu-packages*' => Http::response($this->envelope([])),
+        ]);
+
+        $this->asStaff('REGISTRATION')
+            ->get('/cms/front-office/pendaftaran?patient=7')
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('packageOptions.options.0.includesTreadmill', true));
+
+        $this->asStaff('REGISTRATION')->post('/cms/front-office/pendaftaran', [...$this->mcuRegistration(), 'include_treadmill' => true]);
+
+        $visit = PatientVisit::sole();
+        $this->assertTrue($visit->includes_treadmill);
+        $this->assertNull($visit->treadmill_price);
+        $this->assertSame(1100000.0, $visit->totalPrice());
+    }
+
+    public function test_patient_without_contract_only_gets_general_packages(): void
+    {
+        // PT.A belum punya kontrak; daftar paket aktif berisi paket khusus perusahaan lain dan paket umum.
+        Http::swap(new HttpFactory(app('events')));
+        Http::fake([
+            self::API.'/cms/patients/7' => Http::response($this->envelope($this->patient())),
+            self::API.'/cms/patients*' => Http::response([...$this->envelope([$this->patient()]), 'meta' => ['page' => 1, 'limit' => 8, 'total' => 1, 'totalPages' => 1]]),
+            self::API.'/companies/1/mcu-packages' => Http::response($this->envelope([])),
+            self::API.'/mcu-packages*' => Http::response($this->envelope([
+                ['id' => 10, 'code' => 'LYC', 'name' => 'PT. LYCON ASIA MANDIRI (CANDIDATE)', 'price' => 900000],
+                ['id' => 11, 'code' => 'UMUM', 'name' => 'UMUM', 'price' => 750000],
+                ['id' => 12, 'code' => 'DASAR', 'name' => 'PAKET MCU DASAR', 'price' => 500000],
+            ])),
+        ]);
+
+        // Belum ada paket umum yang ditandai: semua paket ditawarkan tanpa pilihan otomatis.
+        $this->asStaff('REGISTRATION')
+            ->get('/cms/front-office/pendaftaran?patient=7')
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('packageOptions.contracted', false)
+                ->where('packageOptions.preselect', false)
+                ->has('packageOptions.options', 3));
+
+        // Paket khusus perusahaan lain tidak pernah ditawarkan.
+        McuPackageAddon::factory()->create(['mcu_package_id' => 10, 'owner_company_id' => 9, 'owner_company_name' => 'PT. Lycon']);
+
+        $this->asStaff('REGISTRATION')
+            ->get('/cms/front-office/pendaftaran?patient=7')
+            ->assertInertia(fn (Assert $page) => $page->has('packageOptions.options', 2));
+
+        McuPackageAddon::factory()->create(['mcu_package_id' => 11, 'is_general' => true]);
+        McuPackageAddon::factory()->create(['mcu_package_id' => 12, 'is_general' => true]);
+
+        $this->asStaff('REGISTRATION')
+            ->get('/cms/front-office/pendaftaran?patient=7')
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('packageOptions.contracted', false)
+                ->where('packageOptions.preselect', true)
+                ->has('packageOptions.options', 2)
+                ->where('packageOptions.options.0.name', 'UMUM')
+                ->where('packageOptions.options.1.name', 'PAKET MCU DASAR'));
+    }
+
+    public function test_contracted_company_ignores_general_packages(): void
+    {
+        McuPackageAddon::factory()->create(['mcu_package_id' => 3, 'is_general' => true]);
+
+        $this->asStaff('REGISTRATION')
+            ->get('/cms/front-office/pendaftaran?patient=7')
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('packageOptions.contracted', true)
+                ->where('packageOptions.preselect', true)
+                ->has('packageOptions.options', 1)
+                ->where('packageOptions.options.0.name', 'KMU01 CAV MALE'));
+    }
+
+    public function test_package_without_treadmill_or_visus_cannot_add_them(): void
+    {
+        McuPackageAddon::factory()->create(['mcu_package_id' => 1, 'treadmill_enabled' => false, 'treadmill_price' => null, 'visus_enabled' => false]);
+
+        $this->asStaff('REGISTRATION')->post('/cms/front-office/pendaftaran', [...$this->mcuRegistration(), 'include_treadmill' => true, 'include_visus' => true]);
+
+        $visit = PatientVisit::with('stations')->sole();
+        $this->assertFalse($visit->includes_treadmill);
+        $this->assertNull($visit->treadmill_price);
+        $this->assertFalse($visit->includes_visus);
+        $this->assertNull($visit->visus_price);
+        $this->assertFalse($visit->stations->contains('station', McuStation::Eye));
+        $this->assertSame(1100000.0, $visit->totalPrice());
+    }
+
+    public function test_portal_visits_waiting_verification_list_newest_first(): void
+    {
+        $older = PatientVisit::factory()->forPatient(8)->create(['status' => VisitStatus::WaitingRegistration, 'consented_at' => now()->subMinutes(10)]);
+        $newer = PatientVisit::factory()->forPatient(9)->create(['status' => VisitStatus::WaitingRegistration, 'consented_at' => now()]);
+
+        $this->asStaff('REGISTRATION')
+            ->get('/cms/front-office/pendaftaran')
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('portalVisits.0.id', $newer->id)
+                ->where('portalVisits.1.id', $older->id));
+    }
+
+    public function test_navigation_badge_shows_new_portal_visit_until_menu_is_opened(): void
+    {
+        PatientVisit::factory()->forPatient(8)->create(['status' => VisitStatus::WaitingRegistration, 'consented_at' => now()]);
+
+        $this->asStaff('REGISTRATION')->getJson('/cms/nav-badges')
+            ->assertOk()
+            ->assertJsonPath('badges./cms/front-office/pendaftaran', true)
+            ->assertJsonPath('badges./cms/poli-umum', false);
+
+        $this->asStaff('REGISTRATION')->get('/cms/front-office/pendaftaran')->assertOk();
+        $this->asStaff('REGISTRATION')->getJson('/cms/nav-badges')->assertJsonPath('badges./cms/front-office/pendaftaran', false);
+
+        $this->travel(1)->minutes();
+        PatientVisit::factory()->forPatient(9)->create(['status' => VisitStatus::WaitingRegistration, 'consented_at' => now()]);
+
+        $this->asStaff('REGISTRATION')->getJson('/cms/nav-badges')->assertJsonPath('badges./cms/front-office/pendaftaran', true);
     }
 
     public function test_registration_requires_anthropometry(): void
@@ -185,7 +354,7 @@ class ClinicWorkflowTest extends TestCase
         $visit->refresh();
         $this->assertSame(VisitStatus::Waiting, $visit->status);
         $this->assertSame('M-001', $visit->queue_number);
-        $this->assertCount(4, $visit->stations);
+        $this->assertCount(3, $visit->stations);
     }
 
     public function test_batch_upload_skips_invalid_rows_and_check_in_creates_visit(): void
@@ -231,6 +400,12 @@ class ClinicWorkflowTest extends TestCase
                 ->where('examination.physical_exam.paru__ronki.value', 'Tidak Ada')
                 ->where('examination.physical_exam.refleks__kpr.value', null));
 
+        // Monitoring menampilkan nama dokter yang sedang memeriksa.
+        $this->asStaff('FINANCE')
+            ->get('/cms/poli-mcu/monitoring')
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('visits.0.stations', fn ($stations) => collect($stations)->firstWhere('code', 'FIS')['performedBy'] === 'Petugas Uji'));
+
         $physical = $this->answers(ExaminationForm::PHYSICAL);
         $physical['paru__ronki'] = ['value' => 'Ada', 'side' => 'Kanan', 'note' => 'basah'];
         $anamnesis = $this->answers(ExaminationForm::ANAMNESIS);
@@ -254,10 +429,12 @@ class ClinicWorkflowTest extends TestCase
 
         $stations = $visit->stations()->get()->keyBy(fn (VisitStation $station) => $station->station->value);
         $this->assertSame(StationStatus::Done, $stations['FIS']->status);
+        $this->assertSame('Petugas Uji', $stations['FIS']->recorded_by);
         $this->assertSame(ResultFlag::Attention, $stations['FIS']->flag);
         $this->assertStringContainsString('Paru · Ronki: Ada (Kanan) – basah', (string) $stations['FIS']->result);
         $this->assertStringContainsString('TD 145/92', (string) $stations['FIS']->result);
-        $this->assertSame(StationStatus::InProgress, $stations['LAB']->status);
+        // Stasiun berikutnya menunggu dipanggil nakes unit, tidak dimulai otomatis.
+        $this->assertSame(StationStatus::Waiting, $stations['LAB']->status);
         $this->assertSame(VisitStatus::InProgress, $visit->fresh()->status);
     }
 
@@ -278,17 +455,29 @@ class ClinicWorkflowTest extends TestCase
             ->assertSessionDoesntHaveErrors('physical_exam.refleks__kpr.value');
     }
 
+    public function test_monitoring_hides_physical_station_column(): void
+    {
+        $this->registeredVisit();
+
+        $this->asStaff('DOCTOR')
+            ->get('/cms/poli-mcu/monitoring')
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('cms/poli-mcu/monitoring')
+                ->where('stations', fn ($stations) => collect($stations)->pluck('code')->all() === ['LAB', 'RAD']));
+    }
+
     public function test_resume_suggests_decision_and_issues_certificate(): void
     {
         $visit = $this->registeredVisit();
         $visit->stations()->update(['status' => StationStatus::Done, 'flag' => ResultFlag::Normal, 'result' => 'Normal']);
-        $visit->stations()->where('station', McuStation::Narcotics)->update(['flag' => ResultFlag::Critical, 'result' => 'THC positif']);
+        // Tes narkoba termasuk stasiun Lab; hasil kritis hanya disarankan Unfit sementara, dokter yang memutuskan.
+        $visit->stations()->where('station', McuStation::Laboratory)->update(['flag' => ResultFlag::Critical, 'result' => 'THC positif']);
 
         $this->asStaff('DOCTOR')
             ->get("/cms/poli-mcu/resume/{$visit->id}")
             ->assertInertia(fn (Assert $page) => $page
                 ->component('cms/poli-mcu/resume')
-                ->where('visit.suggestion.decision', FitStatus::Unfit->value));
+                ->where('visit.suggestion.decision', FitStatus::TemporaryUnfit->value));
 
         $this->asStaff('DOCTOR')->post("/cms/poli-mcu/resume/{$visit->id}", [
             'decision' => FitStatus::Unfit->value,
@@ -337,11 +526,154 @@ class ClinicWorkflowTest extends TestCase
         $this->assertSame(InvoiceStatus::Paid, $invoice->fresh()->status);
     }
 
+    public function test_patient_billing_lists_individual_mcu_and_general_visits_but_not_company_mcu(): void
+    {
+        $individual = $this->patientBilledVisit(['patient_name' => 'Budi Perorangan', 'package_price' => 900000, 'treadmill_price' => 500000]);
+        $general = $this->patientBilledVisit(['patient_name' => 'Citra Umum', 'purpose' => VisitPurpose::General, 'mcu_package_name' => null, 'package_price' => null, 'consultation_fee' => 100000]);
+        $this->patientBilledVisit(['patient_name' => 'Karyawan PT', 'company_id' => 1, 'company_name' => 'PT.A', 'package_price' => 1100000]);
+        $this->patientBilledVisit(['patient_name' => 'Belum Diverifikasi', 'status' => VisitStatus::WaitingRegistration, 'package_price' => 900000]);
+
+        $this->asStaff('FINANCE')
+            ->get('/cms/front-office/billing/pasien?period='.now()->format('Y-m'))
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('cms/front-office/billing/patients')
+                ->has('unpaid', 2)
+                ->where('unpaid', fn ($rows) => collect($rows)->pluck('id')->sort()->values()->all() === collect([$individual->id, $general->id])->sort()->values()->all())
+                ->where('unpaid', fn ($rows) => collect($rows)->firstWhere('id', $individual->id)['total'] == 1400000)
+                ->has('paid', 0));
+    }
+
+    public function test_receiving_patient_payment_issues_receipt_once(): void
+    {
+        $visit = $this->patientBilledVisit(['package_price' => 900000]);
+
+        $this->asStaff('FINANCE')
+            ->patch("/cms/front-office/billing/pasien/{$visit->id}/lunas", ['payment_method' => 'QRIS'])
+            ->assertRedirect("/cms/front-office/billing/pasien/{$visit->id}/kwitansi");
+
+        $visit->refresh();
+        $this->assertSame('KWT/KMU/'.now()->format('Y/m').'/001', $visit->receipt_number);
+        $this->assertSame(PaymentMethod::Qris, $visit->payment_method);
+        $this->assertSame('Petugas Uji', $visit->paid_by);
+
+        $this->asStaff('FINANCE')
+            ->get("/cms/front-office/billing/pasien/{$visit->id}/kwitansi")
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('cms/front-office/billing/receipt')
+                ->where('receipt.total', 900000)
+                ->where('receipt.paymentMethod', 'QRIS'));
+
+        $this->asStaff('FINANCE')
+            ->patch("/cms/front-office/billing/pasien/{$visit->id}/lunas", ['payment_method' => 'CASH'])
+            ->assertSessionHasErrors('payment_method');
+        $this->assertSame(PaymentMethod::Qris, $visit->fresh()->payment_method);
+    }
+
+    public function test_company_mcu_visit_cannot_be_paid_as_patient_and_unpaid_receipt_is_hidden(): void
+    {
+        $companyVisit = $this->patientBilledVisit(['company_id' => 1, 'company_name' => 'PT.A', 'package_price' => 1100000]);
+        $unpaid = $this->patientBilledVisit(['package_price' => 900000]);
+
+        $this->asStaff('FINANCE')->patch("/cms/front-office/billing/pasien/{$companyVisit->id}/lunas", ['payment_method' => 'CASH'])->assertNotFound();
+        $this->asStaff('FINANCE')->get("/cms/front-office/billing/pasien/{$unpaid->id}/kwitansi")->assertNotFound();
+        $this->assertNull($companyVisit->fresh()->paid_at);
+    }
+
+    public function test_every_role_home_shows_the_patient_board(): void
+    {
+        $visit = $this->registeredVisit();
+        ControlSchedule::factory()->create(['patient_name' => 'Pasien Kontrol']);
+
+        foreach (['REGISTRATION' => '/cms/front-office', 'DOCTOR' => '/cms/poli-mcu'] as $role => $url) {
+            $this->asStaff($role)
+                ->get($url)
+                ->assertInertia(fn (Assert $page) => $page
+                    ->where('board.queue.0.id', $visit->id)
+                    ->where('board.queue.0.unit', 'Pemeriksaan Fisik')
+                    ->where('board.controls.0.patientName', 'Pasien Kontrol')
+                    ->where('board.controls.0.status', 'SCHEDULED'));
+        }
+
+        $this->asStaff('DOCTOR')->get('/cms/poli-umum')->assertInertia(fn (Assert $page) => $page->has('board.controls', 1));
+    }
+
+    public function test_adding_control_uses_the_patients_latest_visit_data(): void
+    {
+        $this->patientBilledVisit(['patient_id' => 7, 'patient_name' => 'Andi Pratama', 'medical_record_number' => 'RM-1', 'phone' => '0812']);
+
+        $this->asStaff('REGISTRATION')
+            ->getJson('/cms/kontrol/pasien?q=andi')
+            ->assertJsonPath('data.0.id', 7)
+            ->assertJsonPath('data.0.medicalRecordNumber', 'RM-1');
+
+        $this->asStaff('REGISTRATION')
+            ->post('/cms/kontrol', ['patient_id' => 7, 'poli' => 'Poli Jantung', 'control_date' => today()->addDays(3)->toDateString(), 'reason' => 'Kontrol EKG'])
+            ->assertRedirect()
+            ->assertSessionHasNoErrors();
+
+        $schedule = ControlSchedule::sole();
+        $this->assertSame('Andi Pratama', $schedule->patient_name);
+        $this->assertSame('0812', $schedule->phone);
+        $this->assertSame(ControlSchedule::SOURCE_MANUAL, $schedule->source);
+
+        $this->asStaff('REGISTRATION')
+            ->post('/cms/kontrol', ['patient_id' => 7, 'poli' => 'Poli Jantung', 'control_date' => today()->subDay()->toDateString()])
+            ->assertSessionHasErrors('control_date');
+    }
+
+    public function test_control_check_in_creates_a_control_queue_for_the_general_doctor(): void
+    {
+        $this->patientBilledVisit(['patient_id' => 7, 'patient_name' => 'Andi Pratama', 'nik' => '7324011505900003']);
+        $schedule = ControlSchedule::factory()->create(['patient_id' => 7, 'patient_name' => 'Andi Pratama', 'poli' => 'Poli Penyakit Dalam']);
+
+        $this->asStaff('REGISTRATION')->post("/cms/kontrol/{$schedule->id}/check-in")->assertRedirect()->assertSessionHasNoErrors();
+
+        $visit = PatientVisit::query()->where('purpose', VisitPurpose::Control)->sole();
+        $this->assertSame('K-001', $visit->queue_number);
+        $this->assertSame('Poli Penyakit Dalam', $visit->destination_poli);
+        $this->assertSame('7324011505900003', $visit->nik);
+        $this->assertSame(VisitStatus::Waiting, $visit->status);
+        $this->assertSame($visit->id, $schedule->fresh()->patient_visit_id);
+
+        $this->asStaff('DOCTOR')->get('/cms/poli-umum')->assertInertia(fn (Assert $page) => $page->where('waiting.0.id', $visit->id));
+        $this->asStaff('DOCTOR')->get("/cms/poli-umum/pemeriksaan/{$visit->id}")->assertOk();
+
+        $this->asStaff('REGISTRATION')->post("/cms/kontrol/{$schedule->id}/check-in")->assertSessionHasErrors('schedule');
+        $this->asStaff('REGISTRATION')->delete("/cms/kontrol/{$schedule->id}")->assertSessionHasErrors('schedule');
+        $this->assertSame(1, PatientVisit::query()->where('purpose', VisitPurpose::Control)->count());
+    }
+
+    public function test_control_for_another_day_cannot_check_in_but_can_be_cancelled(): void
+    {
+        $schedule = ControlSchedule::factory()->create(['control_date' => today()->addDay()]);
+
+        $this->asStaff('REGISTRATION')->post("/cms/kontrol/{$schedule->id}/check-in")->assertSessionHasErrors('schedule');
+        $this->asStaff('REGISTRATION')->delete("/cms/kontrol/{$schedule->id}")->assertRedirect();
+
+        $this->assertModelMissing($schedule);
+    }
+
+    public function test_fit_to_work_follow_up_creates_and_removes_a_control_schedule(): void
+    {
+        $visit = $this->registeredVisit();
+        $visit->stations()->update(['status' => StationStatus::Done]);
+
+        $this->asStaff('DOCTOR')->post("/cms/poli-mcu/resume/{$visit->id}", ['decision' => FitStatus::Fit->value, 'follow_up_poli' => 'Poli Jantung']);
+
+        $schedule = ControlSchedule::sole();
+        $this->assertSame('Poli Jantung', $schedule->poli);
+        $this->assertSame(ControlSchedule::SOURCE_FIT_TO_WORK, $schedule->source);
+        $this->assertSame($visit->id, $schedule->source_visit_id);
+
+        $this->asStaff('DOCTOR')->post("/cms/poli-mcu/resume/{$visit->id}", ['decision' => FitStatus::Fit->value]);
+        $this->assertSame(0, ControlSchedule::count());
+    }
+
     public function test_front_office_and_poli_mcu_pages_render(): void
     {
         $this->registeredVisit();
 
-        foreach (['/cms/front-office', '/cms/front-office/antrian', '/cms/front-office/rombongan', '/cms/front-office/billing'] as $url) {
+        foreach (['/cms/front-office', '/cms/front-office/antrian', '/cms/front-office/rombongan', '/cms/front-office/billing', '/cms/front-office/billing/pasien'] as $url) {
             $this->asStaff('REGISTRATION')->get($url)->assertOk();
         }
 
@@ -410,6 +742,87 @@ class ClinicWorkflowTest extends TestCase
         $this->assertNull($participant->fresh()->arrived_at);
     }
 
+    public function test_every_role_can_watch_monitoring_but_only_poli_mcu_records_results(): void
+    {
+        $station = $this->registeredVisit()->stations->firstWhere('station', McuStation::Laboratory);
+
+        $this->asStaff('REGISTRATION')
+            ->get('/cms/poli-mcu/monitoring')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page->component('cms/poli-mcu/monitoring')->where('canRecord', false)->has('visits', 1));
+
+        $this->asStaff('REGISTRATION')
+            ->patch("/cms/poli-mcu/monitoring/stasiun/{$station->id}", ['status' => 'DONE', 'result' => 'Normal', 'flag' => 'NORMAL'])
+            ->assertForbidden();
+        $this->assertSame(StationStatus::Waiting, $station->fresh()->status);
+
+        $this->asStaff('DOCTOR')->get('/cms/poli-mcu/monitoring')->assertInertia(fn (Assert $page) => $page->where('canRecord', true));
+        $this->asStaff('SUPER_ADMIN')->get('/cms/poli-mcu/monitoring')->assertInertia(fn (Assert $page) => $page->where('canRecord', true));
+    }
+
+    public function test_home_menu_badge_follows_new_data_in_its_menus(): void
+    {
+        $visit = $this->registeredVisit();
+
+        $this->asStaff('DOCTOR')->getJson('/cms/nav-badges')
+            ->assertJsonPath('badges./cms/poli-mcu/pemeriksaan', true)
+            ->assertJsonPath('badges./cms/poli-mcu', true);
+
+        // Membuka detail pemeriksaan menghapus titik di menu Pemeriksaan, beranda tetap bertitik.
+        $this->asStaff('DOCTOR')->get("/cms/poli-mcu/pemeriksaan/{$visit->id}")->assertOk();
+        $this->asStaff('DOCTOR')->getJson('/cms/nav-badges')
+            ->assertJsonPath('badges./cms/poli-mcu/pemeriksaan', false)
+            ->assertJsonPath('badges./cms/poli-mcu', true);
+
+        $this->asStaff('DOCTOR')->get('/cms/poli-mcu')->assertOk();
+        $this->asStaff('DOCTOR')->getJson('/cms/nav-badges')->assertJsonPath('badges./cms/poli-mcu', false);
+
+        $this->asStaff('REGISTRATION')->getJson('/cms/nav-badges')->assertJsonPath('badges./cms/front-office', true);
+    }
+
+    public function test_poli_mcu_home_lists_physical_queue_in_queue_order(): void
+    {
+        $first = $this->queuedMcuVisit(1, StationStatus::Waiting);
+        $second = $this->queuedMcuVisit(2, StationStatus::InProgress);
+
+        $this->asStaff('DOCTOR')
+            ->get('/cms/poli-mcu')
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('physicalQueue.0.id', $first->id)
+                ->where('physicalQueue.1.id', $second->id));
+    }
+
+    public function test_dashboards_only_show_todays_patients(): void
+    {
+        $today = $this->registeredVisit();
+        $today->fitToWork()->create(['decision' => FitStatus::Fit, 'decided_at' => now(), 'valid_until' => today()->addYear(), 'certificate_number' => 'SKS-1']);
+        $yesterday = PatientVisit::factory()->create(['status' => VisitStatus::Done, 'visit_date' => today()->subDay(), 'queue_sequence' => 1, 'queue_number' => 'A-001']);
+        $yesterday->fitToWork()->create(['decision' => FitStatus::Unfit, 'decided_at' => now()->subDay(), 'valid_until' => today()->addYear(), 'certificate_number' => 'SKS-2']);
+
+        $this->asStaff('REGISTRATION')
+            ->get('/cms/front-office')
+            ->assertInertia(fn (Assert $page) => $page
+                ->has('board.queue', 1)
+                ->where('board.queue.0.id', $today->id)
+                ->where('stats.registered', 1));
+
+        $this->asStaff('DOCTOR')
+            ->get('/cms/poli-mcu')
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('fitSummary', fn ($summary) => collect($summary)->pluck('count', 'value')->all() === collect($summary)->pluck('value')->mapWithKeys(fn ($value) => [$value => $value === FitStatus::Fit->value ? 1 : 0])->all()));
+
+        Http::fake([self::API.'/*' => Http::response($this->envelope([]))]);
+
+        $this->asStaff('SUPER_ADMIN')
+            ->get('/cms')
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('cms/dashboard')
+                ->where('today.stats.registered', 1)
+                ->where('today.stats.mcu', 1)
+                ->has('board.queue', 1)
+                ->where('board.queue.0.id', $today->id));
+    }
+
     /**
      * Semua halaman CMS terbuka tanpa error untuk role yang berhak.
      */
@@ -448,6 +861,32 @@ class ClinicWorkflowTest extends TestCase
         $this->asStaff('REGISTRATION')->post('/cms/front-office/pendaftaran', $this->mcuRegistration());
 
         return PatientVisit::with('stations')->sole();
+    }
+
+    private function queuedMcuVisit(int $sequence, StationStatus $physicalStatus): PatientVisit
+    {
+        $visit = PatientVisit::factory()->create([
+            'status' => VisitStatus::Waiting,
+            'queue_sequence' => $sequence,
+            'queue_number' => sprintf('M-%03d', $sequence),
+            'registered_at' => now()->subMinutes(10 - $sequence),
+        ]);
+        $visit->stations()->create(['station' => McuStation::Physical, 'sequence' => 1, 'status' => $physicalStatus]);
+
+        return $visit;
+    }
+
+    /**
+     * @param  array<string, mixed>  $attributes
+     */
+    private function patientBilledVisit(array $attributes = []): PatientVisit
+    {
+        return PatientVisit::factory()->create([
+            'status' => VisitStatus::Done,
+            'mcu_package_name' => 'KMU01 CAV MALE',
+            'registered_at' => now(),
+            ...$attributes,
+        ]);
     }
 
     private function asStaff(string $role): self

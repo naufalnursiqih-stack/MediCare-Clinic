@@ -13,10 +13,11 @@ import { durationSince, genderLabel, workAreaLabel } from '@/lib/clinic';
 import { cn } from '@/lib/utils';
 import type { FitStatus, Measurements, Visit } from '@/types/clinic';
 
-type Answer = { value: string | null; side: string | null; note: string | null };
+/** Item ketajaman (visus jauh) juga menyimpan nilai kanan/kiri & kacamata. */
+type Answer = { value: string | null; side: string | null; note: string | null; right?: string | null; left?: string | null; glasses?: string | null };
 type Answers = Record<string, Answer>;
 
-type FormItem = { key: string; label: string; options: string[]; normal: string | null; sides: boolean; optional: boolean };
+type FormItem = { key: string; label: string; options: string[]; normal: string | null; sides: boolean; optional: boolean; acuity: boolean };
 type FormSection = { key: string; title: string; group: 'anamnesis' | 'physical'; optional: boolean; note: string | null; items: FormItem[] };
 
 type ExaminationData = {
@@ -41,6 +42,8 @@ type ExaminationProps = {
     teeth?: number[];
     lastResult?: { decision: FitStatus; label: string; date: string } | null;
     nextVisits: Visit[];
+    /** Unit penunjang tempat pasien sedang diperiksa (pemeriksaan dokter belum bisa dimulai). */
+    busyAt?: string | null;
     exposureOptions?: string[];
 };
 
@@ -50,7 +53,7 @@ const SIDES = ['Kanan', 'Kiri', 'Kanan & Kiri'];
  * Pemeriksaan Poli MCU dengan susunan formulir lama klinik.
  * Item wajib sudah terisi nilai normal — dokter cukup mengubah yang tidak normal.
  */
-export default function Examination({ visit, photo, measurements, measuredBy, examination, sections, teeth, lastResult, nextVisits, exposureOptions }: ExaminationProps) {
+export default function Examination({ visit, photo, measurements, measuredBy, examination, sections, teeth, lastResult, nextVisits, exposureOptions, busyAt }: ExaminationProps) {
     if (!visit || !examination || !sections || !teeth || !exposureOptions) {
         return (
             <CmsLayout title="Pemeriksaan Poli MCU">
@@ -69,7 +72,12 @@ export default function Examination({ visit, photo, measurements, measuredBy, ex
 
     return (
         <CmsLayout title="Pemeriksaan Poli MCU" description="Isian wajib sudah bernilai normal — ubah hanya yang tidak normal. Isian opsional boleh dikosongkan.">
-            <div className="grid grid-cols-1 gap-6 xl:grid-cols-[300px_minmax(0,1fr)]">
+            {busyAt && (
+                <p className="mb-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+                    Pasien ini sedang diperiksa di <b>{busyAt}</b>. Tunggu sampai selesai di sana, atau periksa pasien lain dulu.
+                </p>
+            )}
+            <div className="grid grid-cols-1 gap-4 sm:gap-6 xl:grid-cols-[300px_minmax(0,1fr)]">
                 <aside className="space-y-6 xl:sticky xl:top-6 xl:self-start">
                     <Panel>
                         <div className="flex gap-3">
@@ -229,11 +237,15 @@ function ExaminationForm({ visit, initial, sections, teeth, exposureOptions }: E
                 </div>
             </div>
 
-            <div className="sticky bottom-4 z-10 flex items-center justify-between gap-3 rounded-2xl border border-line bg-white/95 px-5 py-4 shadow-lg backdrop-blur">
+            <div className="sticky bottom-3 z-10 flex flex-col gap-2 rounded-2xl border border-line bg-white/95 p-3 shadow-lg backdrop-blur sm:bottom-4 sm:flex-row sm:items-center sm:justify-between sm:gap-3 sm:px-5 sm:py-4">
                 <p className="text-xs text-slate-500">
-                    {Object.keys(form.errors).length > 0 ? <span className="font-semibold text-red-600">Ada isian wajib yang belum lengkap.</span> : 'Temuan tidak normal ikut ke resume & usulan Fit to Work.'}
+                    {Object.keys(form.errors).length > 0 ? (
+                        <span className="font-semibold text-red-600">Ada isian wajib yang belum lengkap.</span>
+                    ) : (
+                        <span className="max-sm:hidden">Temuan tidak normal ikut ke resume & usulan Fit to Work.</span>
+                    )}
                 </p>
-                <button type="button" disabled={form.processing} onClick={submit} className={buttonClass.primary}>
+                <button type="button" disabled={form.processing} onClick={submit} className={cn(buttonClass.primary, 'max-sm:w-full')}>
                     {form.processing ? <LoaderCircle size={16} className="animate-spin" /> : <CheckCircle2 size={16} />}
                     Simpan & kirim ke stasiun berikut
                 </button>
@@ -279,7 +291,7 @@ function ExamSection({ section, answers, errors, errorPrefix, onAnswer, onAllNor
     function markAllNormal() {
         const next = { ...answers };
         normalItems.forEach((item) => {
-            if (!item.optional || next[item.key]?.value) next[item.key] = { value: item.normal, side: null, note: null };
+            if (!item.optional || next[item.key]?.value) next[item.key] = { ...next[item.key], value: item.normal, side: null, note: null };
         });
         onAllNormal(next);
     }
@@ -323,16 +335,18 @@ function ExamItem({ item, answer, error, onChange, sectionOptional }: { item: Fo
                         </label>
                     ))}
                     {item.optional && value !== null && (
-                        <button type="button" onClick={() => onChange({ value: null, side: null, note: null })} className="text-xs text-slate-400 hover:text-red-500">
+                        <button type="button" onClick={() => onChange({ value: null, side: null, note: null, ...(item.acuity ? { right: null, left: null, glasses: null } : {}) })} className="text-xs text-slate-400 hover:text-red-500">
                             kosongkan
                         </button>
                     )}
                 </div>
             </div>
 
+            {item.acuity && value !== null && <AcuityFields answer={answer} onChange={onChange} />}
+
             {isAbnormal && (
                 <div className="mt-2 flex flex-wrap items-center gap-3 pl-0 sm:pl-44">
-                    {item.sides && (
+                    {item.sides && !item.acuity && (
                         <div className="flex flex-wrap gap-3" role="radiogroup" aria-label={`Sisi ${item.label}`}>
                             {SIDES.map((side) => (
                                 <label key={side} className="flex cursor-pointer items-center gap-1.5 text-xs text-slate-600">
@@ -347,6 +361,34 @@ function ExamItem({ item, answer, error, onChange, sectionOptional }: { item: Fo
             )}
 
             {error && <p className="mt-1 text-xs text-red-600">{error}</p>}
+        </div>
+    );
+}
+
+/** Ketajaman penglihatan kanan/kiri (mis. 6/6) & pemakaian kacamata, untuk jawaban normal maupun kelainan. */
+function AcuityFields({ answer, onChange }: { answer: Answer | undefined; onChange: (answer: Partial<Answer>) => void }) {
+    return (
+        <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-2 pl-0 sm:pl-44">
+            {(
+                [
+                    ['right', 'Kanan'],
+                    ['left', 'Kiri'],
+                ] as const
+            ).map(([field, label]) => (
+                <label key={field} className="flex items-center gap-2 text-xs text-slate-600">
+                    {label}
+                    <input value={answer?.[field] ?? ''} onChange={(event) => onChange({ [field]: event.target.value })} placeholder="6/6" maxLength={20} className={inputClass(undefined, 'w-24! py-1.5! text-xs!')} />
+                </label>
+            ))}
+            <div className="flex items-center gap-3 text-xs text-slate-600" role="radiogroup" aria-label="Kacamata">
+                Kacamata
+                {['Tidak', 'Ya'].map((option) => (
+                    <label key={option} className="flex cursor-pointer items-center gap-1.5">
+                        <input type="radio" checked={answer?.glasses === option} onChange={() => onChange({ glasses: option })} className="h-3.5 w-3.5 accent-primary" />
+                        {option}
+                    </label>
+                ))}
+            </div>
         </div>
     );
 }

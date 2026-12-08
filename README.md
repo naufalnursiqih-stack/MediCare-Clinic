@@ -199,7 +199,7 @@ Tiga migrasi baru. Jalankan `php artisan migrate` di lokal, dan **jalankan juga 
 | Styling | Tailwind CSS v4 |
 | Build tool | Vite 8 |
 | Database lokal | SQLite (kunjungan, persetujuan, antrean, session, cache) |
-| Data utama | MEIDAC Backend API Fase 1 (`https://be-dev-meidacv1-kuc4.vercel.app`) |
+| Data utama | MEIDAC Backend API Fase 1 (`https://meidac.ftr-lab.web.id`) |
 | Data wilayah | API Wilayah Indonesia (`emsifa.com`), dipanggil dari browser |
 
 ## Kebutuhan Sistem
@@ -334,7 +334,7 @@ Nilai penting di `.env` (sudah terisi dari `.env.example`):
 | `DB_CONNECTION` | `sqlite` | Database lokal di `database/database.sqlite` |
 | `SESSION_DRIVER` | `database` | Token login backend disimpan di session server |
 | `CACHE_STORE` | `database` | Cache data master dari backend |
-| `MEIDAC_API_URL` | `https://be-dev-meidacv1-kuc4.vercel.app` | Alamat backend MEIDAC API |
+| `MEIDAC_API_URL` | `https://meidac.ftr-lab.web.id` | Alamat backend MEIDAC API |
 | `MEIDAC_API_TIMEOUT` | `20` | Batas waktu request ke backend (detik) |
 | `INERTIA_SSR_ENABLED` | `false` | Server-side rendering tidak dipakai |
 | `TREADMILL_PRICE` | `500000` | Harga tambahan treadmill (opsional, tidak perlu ditulis bila memakai default) |
@@ -366,8 +366,11 @@ Role backend dipetakan ke menu CMS seperti ini:
 | Role backend | Menu CMS |
 |---|---|
 | `SUPER_ADMIN`, `MANAGEMENT` | **Super User** (semua menu) |
-| `REGISTRATION`, `FINANCE` | **Front Office** |
-| `DOCTOR` | **Poli MCU** dan **Poli Umum** |
+| `REGISTRATION` | **Front Office** |
+| `FINANCE` | **Finance Klinik** |
+| `DOCTOR` tanpa unit, atau `unitCode` `POLI_MCU` / `POLI_UMUM` | **Poli MCU** dan **Poli Umum** |
+| `NURSE` + `unitCode` (`MTA`, `LAB`, `RAD`, `SPR`, `AUD`, `EKG`, `TRD`) | **Dasbor Nakes** unit tersebut (`/cms/unit/nakes`) |
+| `DOCTOR` + `unitCode` (`LAB`, `RAD`, `SPR`, `AUD`, `EKG`, `TRD`) | **Baca Hasil** unit tersebut (`/cms/unit/baca`) |
 
 Hak ubah data tetap dicek ulang oleh backend.
 
@@ -499,13 +502,13 @@ npm run build
 ## Catatan Penting
 
 - **Kunjungan, persetujuan, antrean, pemeriksaan, dan foto pasien disimpan di database lokal** (SQLite di lokal, PostgreSQL Neon di Vercel). Backend MEIDAC Fase 1 belum menyediakan endpoint untuk data ini. Nomor antrean berurutan per hari dan per jenis kunjungan: MCU `M-001`, `M-002`, …; Pelayanan Umum `U-001`, `U-002`, ….
-- **Backend cukup lambat (±2–4 detik per request)** karena diproses di region Vercel `iad1` (Amerika). Untuk mengurangi waktu tunggu, aplikasi ini:
+- **Backend MEIDAC** berada di `https://meidac.ftr-lab.web.id` (pindah dari `be-dev-meidacv1-kuc4.vercel.app` pada 5 Desember 2026; API sama persis). Request ke backend tetap dikurangi dengan cara berikut:
   - menyimpan data master (perusahaan, paket MCU, checklist pemeriksaan) di cache selama 5 menit. Cache otomatis dibuang setiap ada perubahan data.
   - menyimpan profil pasien di session selama 5 menit.
   - menjalankan beberapa request ke backend secara paralel (dashboard CMS, detail perusahaan).
 - **`GET /examinations/grouped` di backend sempat error 500.** Bila terjadi, checklist pemeriksaan otomatis disusun dari daftar item (`GET /examinations`), dan kejadiannya dicatat di `storage/logs/laravel.log`.
 - **Token login tidak pernah dikirim ke browser.** Token disimpan di session server, dan browser hanya memegang cookie session Laravel.
-- **Dokumentasi API backend:** https://be-dev-meidacv1-kuc4.vercel.app/api/docs
+- **Dokumentasi API backend:** https://meidac.ftr-lab.web.id/api/docs
 
 ---
 
@@ -516,7 +519,7 @@ npm run build
 | `Unable to locate file in Vite manifest` | Jalankan `npm run build`, atau jalankan `npm run dev` bersamaan dengan server |
 | `database.sqlite does not exist` | `New-Item -ItemType File database/database.sqlite` lalu `php artisan migrate` |
 | `No application encryption key has been specified` | `php artisan key:generate` |
-| Halaman error "Server Backend Tidak Tersedia" | Backend sedang mati atau internet terputus. Cek: `Invoke-RestMethod https://be-dev-meidacv1-kuc4.vercel.app/api/v1/health` |
+| Halaman error "Server Backend Tidak Tersedia" | Backend sedang mati atau internet terputus. Cek: `Invoke-RestMethod https://meidac.ftr-lab.web.id/api/v1/health` |
 | Login gagal "Email atau password tidak sesuai" | Pastikan halaman login benar: pasien di `/login`, petugas di `/cms/login` |
 | Perubahan `.env` tidak berpengaruh | `php artisan config:clear` |
 | Data di CMS terlihat lama | Cache data master berlaku 5 menit. Hapus manual dengan `php artisan cache:clear` |

@@ -62,7 +62,7 @@ export default function Queue({ date, purpose, purposeCounts, visits, stationLoa
             }
         >
             {stationLoad.length > 0 && (
-                <div className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-6 xl:grid-cols-10">
+                <div className="mb-6 grid grid-cols-3 gap-2 sm:grid-cols-4 sm:gap-3 lg:grid-cols-6 xl:grid-cols-10">
                     {stationLoad.map((station) => (
                         <div key={station.code} className="rounded-xl border border-line bg-white p-3" title={station.label}>
                             <p className="text-xs font-semibold text-slate-500">{station.short}</p>
@@ -109,98 +109,170 @@ export default function Queue({ date, purpose, purposeCounts, visits, stationLoa
                 {rows.length === 0 ? (
                     <EmptyState>Tidak ada antrean yang cocok dengan filter.</EmptyState>
                 ) : (
-                    <div className="overflow-x-auto">
-                        <table className="w-full min-w-[860px] text-left text-sm">
-                            <thead>
-                                <tr className="border-b border-line text-xs tracking-wide text-slate-500 uppercase">
-                                    <th className="px-3 py-3">No.</th>
-                                    <th className="px-3 py-3">Pasien</th>
-                                    <th className="px-3 py-3">Layanan</th>
-                                    <th className="px-3 py-3">Progres</th>
-                                    <th className="px-3 py-3">Datang</th>
-                                    <th className="px-3 py-3">Status</th>
-                                    <th className="px-3 py-3" />
-                                </tr>
-                            </thead>
-                            <tbody className="divide-y divide-slate-100">
-                                {rows.map((visit) => (
-                                    <tr key={visit.id} className="align-top hover:bg-slate-50/60">
-                                        <td className="px-3 py-3">
-                                            <QueueNumber value={visit.queueNumber} purpose={visit.purpose} />
-                                        </td>
-                                        <td className="px-3 py-3">
+                    <div className="@container">
+                        {/* Area sempit (HP, tablet, laptop dengan sidebar): kartu per pasien. Area lebar: tabel. */}
+                        <div className="space-y-3 @4xl:hidden">
+                            {rows.map((visit) => (
+                                <div key={visit.id} className="rounded-xl border border-line p-4 text-sm">
+                                    <div className="flex items-start gap-3">
+                                        <QueueNumber value={visit.queueNumber} purpose={visit.purpose} />
+                                        <div className="min-w-0 flex-1">
                                             <p className="font-semibold text-navy">{visit.patient.name}</p>
-                                            <p className="text-xs text-slate-500">
-                                                {visit.patient.companyName ?? 'Umum'}
-                                                {visit.patient.jobPosition && ` · ${visit.patient.jobPosition}`}
-                                            </p>
-                                        </td>
-                                        <td className="px-3 py-3">
-                                            {visit.purpose === 'MCU' ? (
-                                                <>
-                                                    <p className="font-medium text-navy">{visit.packageName ?? '-'}</p>
-                                                    <p className="text-xs text-slate-500">
-                                                        MCU {visit.mcuTypeLabel}
-                                                        {visit.includesTreadmill && ` · + Treadmill${visit.treadmillPrice ? ` (${formatCurrency(visit.treadmillPrice)})` : ''}`}
-                                                    </p>
-                                                </>
-                                            ) : (
-                                                <>
-                                                    <p className="font-medium text-navy">{visit.purposeLabel}</p>
-                                                    <p className="max-w-56 truncate text-xs text-slate-500" title={visit.complaint ?? undefined}>
-                                                        {visit.complaint ?? '-'}
-                                                        {visit.consultationFee !== null && ` · ${formatCurrency(visit.consultationFee)}`}
-                                                    </p>
-                                                </>
-                                            )}
-                                        </td>
-                                        <td className="px-3 py-3">
-                                            {visit.purpose !== 'MCU' ? (
-                                                <p className="text-xs text-slate-600">
-                                                    {visit.destinationPoli ?? 'Poli Umum'}
-                                                    {visit.consultation && <span className="block text-slate-500">Dx: {visit.consultation.diagnosis}</span>}
-                                                </p>
-                                            ) : visit.stations && visit.stations.length > 0 ? (
-                                                <>
-                                                    <StationChips stations={visit.stations} />
-                                                    <ProgressBar value={visit.progress ?? 0} className="mt-2 max-w-56" />
-                                                </>
-                                            ) : (
-                                                <span className="text-xs text-slate-400">—</span>
-                                            )}
-                                        </td>
-                                        <td className="px-3 py-3 text-xs">
-                                            <p className="font-medium text-navy">{formatTime(visit.registeredAt)}</p>
-                                            <p className="text-slate-500">{visit.status === 'DONE' ? 'selesai' : durationSince(visit.registeredAt)}</p>
-                                        </td>
-                                        <td className="px-3 py-3">
-                                            {visit.fitToWork ? <FitBadge decision={visit.fitToWork.decision} /> : <VisitStatusBadge status={visit.status} label={visit.statusLabel} />}
-                                        </td>
-                                        <td className="px-3 py-3">
-                                            <div className="flex justify-end gap-1">
-                                                <Link
-                                                    href={`/cms/front-office/antrian/${visit.id}/antropometri`}
-                                                    title={visit.hasMeasurements ? 'Ubah antropometri' : 'Antropometri belum diukur'}
-                                                    className={cn(
-                                                        'inline-flex items-center gap-1 rounded-lg p-2 text-xs font-semibold',
-                                                        visit.hasMeasurements ? 'text-slate-400 hover:bg-slate-50 hover:text-primary' : 'bg-amber-50 text-amber-700 hover:bg-amber-100',
-                                                    )}
-                                                >
-                                                    <Ruler size={16} />
-                                                    {!visit.hasMeasurements && 'Ukur'}
-                                                </Link>
-                                                <Link href={`/cms/kunjungan/${visit.id}/slip`} title="Cetak ulang slip" className="rounded-lg p-2 text-slate-400 hover:bg-slate-50 hover:text-primary">
-                                                    <Printer size={16} />
-                                                </Link>
-                                            </div>
-                                        </td>
+                                            <p className="text-xs text-slate-500">{visit.patient.companyName ?? 'Umum'}</p>
+                                        </div>
+                                        <StatusInfo visit={visit} />
+                                    </div>
+                                    <div className="mt-3">
+                                        <ServiceInfo visit={visit} />
+                                    </div>
+                                    <div className="mt-3">
+                                        <ProgressInfo visit={visit} />
+                                    </div>
+                                    <div className="mt-3 flex items-center justify-between gap-3 border-t border-slate-100 pt-3 text-xs">
+                                        <div>
+                                            <ArrivalInfo visit={visit} />
+                                        </div>
+                                        <RowActions visit={visit} />
+                                    </div>
+                                </div>
+                            ))}
+                        </div>
+
+                        <div className="hidden overflow-x-auto @4xl:block">
+                            <table className="w-full min-w-[860px] text-left text-sm">
+                                <thead>
+                                    <tr className="border-b border-line text-xs tracking-wide text-slate-500 uppercase">
+                                        <th className="px-3 py-3">No.</th>
+                                        <th className="px-3 py-3">Pasien</th>
+                                        <th className="px-3 py-3">Layanan</th>
+                                        <th className="px-3 py-3">Progres</th>
+                                        <th className="px-3 py-3">Datang</th>
+                                        <th className="px-3 py-3">Status</th>
+                                        <th className="px-3 py-3" />
                                     </tr>
-                                ))}
-                            </tbody>
-                        </table>
+                                </thead>
+                                <tbody className="divide-y divide-slate-100">
+                                    {rows.map((visit) => (
+                                        <tr key={visit.id} className="align-top hover:bg-slate-50/60">
+                                            <td className="px-3 py-3">
+                                                <QueueNumber value={visit.queueNumber} purpose={visit.purpose} />
+                                            </td>
+                                            <td className="px-3 py-3">
+                                                <p className="font-semibold text-navy">{visit.patient.name}</p>
+                                                <p className="text-xs text-slate-500">
+                                                    {visit.patient.companyName ?? 'Umum'}
+                                                    {visit.patient.jobPosition && ` · ${visit.patient.jobPosition}`}
+                                                </p>
+                                            </td>
+                                            <td className="px-3 py-3">
+                                                <ServiceInfo visit={visit} />
+                                            </td>
+                                            <td className="px-3 py-3">
+                                                <ProgressInfo visit={visit} />
+                                            </td>
+                                            <td className="px-3 py-3 text-xs">
+                                                <ArrivalInfo visit={visit} />
+                                            </td>
+                                            <td className="px-3 py-3">
+                                                <StatusInfo visit={visit} />
+                                            </td>
+                                            <td className="px-3 py-3">
+                                                <RowActions visit={visit} />
+                                            </td>
+                                        </tr>
+                                    ))}
+                                </tbody>
+                            </table>
+                        </div>
                     </div>
                 )}
             </Panel>
         </CmsLayout>
     );
 }
+
+function ServiceInfo({ visit }: { visit: Visit }) {
+    return (
+        <>
+            {visit.purpose === 'MCU' ? (
+                <>
+                    <p className="font-medium text-navy">{visit.packageName ?? '-'}</p>
+                    <p className="text-xs text-slate-500">
+                        MCU {visit.mcuTypeLabel}
+                        {visit.includesTreadmill && ` · + Treadmill${visit.treadmillPrice ? ` (${formatCurrency(visit.treadmillPrice)})` : ''}`}
+                        {visit.includesVisus && ` · + Visus${visit.visusPrice ? ` (${formatCurrency(visit.visusPrice)})` : ''}`}
+                    </p>
+                </>
+            ) : (
+                <>
+                    <p className="font-medium text-navy">{visit.purposeLabel}</p>
+                    <p className="max-w-56 truncate text-xs text-slate-500" title={visit.complaint ?? undefined}>
+                        {visit.complaint ?? '-'}
+                        {visit.consultationFee !== null && ` · ${formatCurrency(visit.consultationFee)}`}
+                    </p>
+                </>
+            )}
+        </>
+    );
+}
+
+function ProgressInfo({ visit }: { visit: Visit }) {
+    return (
+        <>
+            {visit.purpose !== 'MCU' ? (
+                <p className="text-xs text-slate-600">
+                    {visit.destinationPoli ?? 'Poli Umum'}
+                    {visit.consultation && <span className="block text-slate-500">Dx: {visit.consultation.diagnosis}</span>}
+                </p>
+            ) : visit.stations && visit.stations.length > 0 ? (
+                <>
+                    <StationChips stations={visit.stations} />
+                    <ProgressBar value={visit.progress ?? 0} className="mt-2 max-w-56" />
+                </>
+            ) : (
+                <span className="text-xs text-slate-400">—</span>
+            )}
+        </>
+    );
+}
+
+function ArrivalInfo({ visit }: { visit: Visit }) {
+    return (
+        <>
+            <p className="font-medium text-navy">{formatTime(visit.registeredAt)}</p>
+            <p className="text-slate-500">{visit.status === 'DONE' ? 'selesai' : durationSince(visit.registeredAt)}</p>
+        </>
+    );
+}
+
+function StatusInfo({ visit }: { visit: Visit }) {
+    return (
+        <>
+            {visit.fitToWork ? <FitBadge decision={visit.fitToWork.decision} /> : <VisitStatusBadge status={visit.status} label={visit.statusLabel} />}
+        </>
+    );
+}
+
+function RowActions({ visit }: { visit: Visit }) {
+    return (
+        <>
+            <div className="flex justify-end gap-1">
+                <Link
+                    href={`/cms/front-office/antrian/${visit.id}/antropometri`}
+                    title={visit.hasMeasurements ? 'Ubah antropometri' : 'Antropometri belum diukur'}
+                    className={cn(
+                        'inline-flex items-center gap-1 rounded-lg p-2 text-xs font-semibold',
+                        visit.hasMeasurements ? 'text-slate-400 hover:bg-slate-50 hover:text-primary' : 'bg-amber-50 text-amber-700 hover:bg-amber-100',
+                    )}
+                >
+                    <Ruler size={16} />
+                    {!visit.hasMeasurements && 'Ukur'}
+                </Link>
+                <Link href={`/cms/kunjungan/${visit.id}/slip`} title="Cetak ulang slip" className="rounded-lg p-2 text-slate-400 hover:bg-slate-50 hover:text-primary">
+                    <Printer size={16} />
+                </Link>
+            </div>
+        </>
+    );
+}
+
