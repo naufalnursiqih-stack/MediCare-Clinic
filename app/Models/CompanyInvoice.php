@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Enums\InvoiceStatus;
+use App\Support\DocumentCounter;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Carbon;
@@ -58,14 +59,16 @@ class CompanyInvoice extends Model
     }
 
     /**
-     * Nomor invoice berikutnya, contoh: INV/KMU/2026/12/001.
+     * Nomor invoice berikutnya, contoh: INV/KMU/2026/12/0001. Urutan berlanjut sepanjang tahun (reset tahunan).
      */
     public static function nextNumber(): string
     {
-        $prefix = 'INV/KMU/'.now()->format('Y/m').'/';
-        $last = self::query()->where('number', 'like', $prefix.'%')->max('number');
-        $sequence = $last ? ((int) substr((string) $last, strlen($prefix))) + 1 : 1;
+        $yearPrefix = 'INV/KMU/'.now()->format('Y').'/';
+        $sequence = DocumentCounter::next(
+            'invoice:'.now()->format('Y'),
+            fn () => DocumentCounter::maxSequence(self::query()->where('number', 'like', $yearPrefix.'%')->pluck('number'), $yearPrefix),
+        );
 
-        return $prefix.str_pad((string) $sequence, 3, '0', STR_PAD_LEFT);
+        return $yearPrefix.now()->format('m').'/'.str_pad((string) $sequence, 4, '0', STR_PAD_LEFT);
     }
 }

@@ -16,7 +16,7 @@ use Illuminate\Validation\ValidationException;
 /**
  * Rekap tagihan perusahaan (corporate invoice) dari kunjungan MCU & Kontrol karyawan yang sudah selesai.
  *
- * @phpstan-type InvoiceItem array{date: string, patientName: string|null, medicalRecordNumber: string|null, purpose: string, service: string, treadmill: string|null, price: float}
+ * @phpstan-type InvoiceItem array{date: string, patientName: string|null, medicalRecordNumber: string|null, purpose: string, service: string, treadmill: string|null, price: float, note: string|null}
  */
 class InvoiceBuilder
 {
@@ -36,6 +36,14 @@ class InvoiceBuilder
             ->map(fn (Collection $visits) => $this->summarize($visits))
             ->sortByDesc('total')
             ->values();
+    }
+
+    /**
+     * Nama perusahaan dari kunjungannya (untuk laporan hasil terbit invoice massal).
+     */
+    public function companyName(int $companyId, string $period): ?string
+    {
+        return PatientVisit::query()->where('company_id', $companyId)->whereNotNull('company_name')->latest('visit_date')->value('company_name');
     }
 
     /**
@@ -100,9 +108,10 @@ class InvoiceBuilder
         [$mcuVisits, $otherVisits] = $visits->partition(fn (PatientVisit $visit) => $visit->isMcu());
 
         $lines = $mcuVisits
-            ->groupBy(fn (PatientVisit $visit) => $visit->mcu_package_name.'|'.$visit->package_price)
+            ->groupBy(fn (PatientVisit $visit) => $visit->mcu_package_name.'|'.$visit->package_price.'|'.$visit->price_change_reason)
             ->map(fn (Collection $group) => [
-                'description' => 'MCU '.$group->first()->mcu_package_name,
+                // FO-4: harga yang diubah FO tampil dengan alasannya.
+                'description' => 'MCU '.$group->first()->mcu_package_name.($group->first()->price_change_reason ? ' — '.$group->first()->price_change_reason : ''),
                 'quantity' => $group->count(),
                 'price' => (float) $group->first()->package_price,
             ])
@@ -169,6 +178,8 @@ class InvoiceBuilder
                     default => 'Tidak',
                 } : null,
                 'price' => (float) $visit->totalPrice(),
+                // FO-4: alasan perubahan harga (nama petugas tidak ditampilkan).
+                'note' => $visit->price_change_reason,
             ])
             ->values()
             ->all();

@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Enums\McuType;
+use App\Support\DocumentCounter;
 use Database\Factories\McuBatchFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -64,8 +65,11 @@ class McuBatch extends Model
     public static function nextCode(Carbon $date): string
     {
         $prefix = 'RB-'.$date->format('ym').'-';
-        $count = self::query()->where('code', 'like', $prefix.'%')->count();
+        $sequence = DocumentCounter::next(
+            'batch:'.$date->format('ym'),
+            fn () => DocumentCounter::maxSequence(self::query()->where('code', 'like', $prefix.'%')->pluck('code'), $prefix),
+        );
 
-        return $prefix.str_pad((string) ($count + 1), 2, '0', STR_PAD_LEFT);
+        return $prefix.str_pad((string) $sequence, 2, '0', STR_PAD_LEFT);
     }
 }

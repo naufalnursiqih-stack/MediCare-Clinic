@@ -276,16 +276,27 @@ function UnitStationActions({ row, isNurse }: { row: BoardQueueRow; isNurse: boo
                     if (station.status === 'WAITING' && row.busyAt) {
                         return (
                             <span key={station.id} className="rounded-lg bg-amber-50 px-2.5 py-1.5 text-xs font-semibold text-amber-700">
-                                Sedang di {row.busyAt}
+                                {row.busyAt}
                             </span>
                         );
                     }
 
                     if (station.status === 'WAITING') {
                         return (
-                            <button key={station.id} type="button" onClick={() => router.post(`/cms/unit/nakes/${station.id}/mulai`)} className={cn(buttonClass.primary, small)}>
+                            <button key={station.id} type="button" onClick={() => router.post(`/cms/unit/nakes/${station.id}/panggil`, {}, { preserveScroll: true })} className={cn(buttonClass.primary, small)}>
                                 <Play size={14} />
                                 {label('Panggil', station.short)}
+                            </button>
+                        );
+                    }
+
+                    if (station.status === 'CALLED') {
+                        const isLab = station.code === 'LAB';
+
+                        return (
+                            <button key={station.id} type="button" onClick={() => router.post(`/cms/unit/nakes/${station.id}/${isLab ? 'sampel' : 'mulai'}`, {}, { preserveScroll: true })} className={cn(buttonClass.primary, small)}>
+                                <Play size={14} />
+                                {label(isLab ? 'Sampel diambil' : 'Mulai', station.short)}
                             </button>
                         );
                     }
@@ -320,7 +331,7 @@ const controlStatusStyles: Record<ControlStatus, { label: string; className: str
 };
 
 function reminderMessage(row: BoardControlRow): string {
-    return `Yth. Bpk/Ibu ${row.patientName},\nMengingatkan jadwal kontrol Anda di ${row.poli}, Klinik Sagraha Husada, pada ${formatLongDate(row.date)} pukul 08.00–12.00.\nMohon membawa KTP & hasil pemeriksaan sebelumnya. Terima kasih.`;
+    return `Yth. Bpk/Ibu ${row.patientName},\nMengingatkan jadwal kontrol Anda di ${row.poli}, Klinik Klinika Medika Utama, pada ${formatLongDate(row.date)} pukul 08.00–12.00.\nMohon membawa KTP & hasil pemeriksaan sebelumnya. Terima kasih.`;
 }
 
 function ControlPanel({ rows, polis }: { rows: BoardControlRow[]; polis: string[] }) {

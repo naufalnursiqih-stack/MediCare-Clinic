@@ -28,6 +28,10 @@ class VisitResource extends JsonResource
             'statusLabel' => $this->status->label(),
             'visitDate' => $this->visit_date->toDateString(),
             'registeredAt' => $this->registered_at?->toIso8601String(),
+            'arrivedAt' => $this->arrived_at?->toIso8601String(),
+            // Tanda vital & persetujuan menunggu dipanggil (didaftarkan tanpa tanda vital).
+            'intakePending' => (bool) $this->intake_pending,
+            'vitalsCalledAt' => $this->vitals_called_at?->toIso8601String(),
             'patient' => [
                 'id' => $this->patient_id,
                 'name' => $this->patient_name,
@@ -56,6 +60,8 @@ class VisitResource extends JsonResource
             'hasMeasurements' => $this->whenLoaded('examination', fn () => (bool) $this->examination?->hasMeasurements()),
             'destinationPoli' => $this->destination_poli,
             'complaint' => $this->complaint,
+            // Persetujuan (consent) sudah ditandatangani pasien, di portal atau di meja FO.
+            'consentSigned' => $this->consented_at !== null,
             'progress' => $this->whenLoaded('stations', fn () => $this->progress()),
             'stations' => VisitStationResource::collection($this->whenLoaded('stations')),
             'consultation' => $this->whenLoaded('consultation', fn () => $this->consultation ? [

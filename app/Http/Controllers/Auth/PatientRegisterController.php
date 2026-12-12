@@ -3,8 +3,12 @@
 namespace App\Http\Controllers\Auth;
 
 use App\Http\Controllers\Controller;
+use App\Models\ArchivedCompany;
+use App\Models\PatientLoginIdentity;
 use App\Services\Meidac\MeidacApi;
 use App\Services\Meidac\MeidacApiException;
+use App\Support\ApiSession;
+use App\Support\NewPatientsToday;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
@@ -24,8 +28,10 @@ class PatientRegisterController extends Controller
     public function create(): Response
     {
         return Inertia::render('auth/register', [
+            // Dibuka petugas FO yang login CMS: setelah berhasil langsung lanjut ke Pendaftaran FO.
+            'staffMode' => app(ApiSession::class)->check('cms'),
             // Bila backend gagal, dropdown tetap tampil dengan pilihan "Lainnya".
-            'companies' => Inertia::defer(fn () => rescue(fn () => $this->api->cachedGet('public/companies')->array(), [], false)),
+            'companies' => Inertia::defer(fn () => ArchivedCompany::withoutArchived(rescue(fn () => $this->api->cachedGet('public/companies')->array(), [], false))),
         ]);
     }
 
@@ -76,15 +82,50 @@ class PatientRegisterController extends Controller
                     'companyName' => 'companyNameOther',
                 ]);
 
+                // NIK sudah ada di data klinik (didaftarkan FO, data lama, atau pernah dihapus):
+                // portal tidak bisa menyambungkan akun ke data itu, jadi arahkan ke Masuk atau Front Office.
+                if (str_contains(mb_strtolower($exception->getMessage()), 'nik') && app(ApiSession::class)->check('cms')) {
+                    // Petugas FO: pasiennya sudah ada, cukup dicari di Pendaftaran FO.
+                    throw ValidationException::withMessages([
+                        'nik' => 'NIK ini sudah terdaftar di klinik.',
+                        'form' => 'Pasien dengan NIK ini sudah terdaftar. Cari pasien lewat NIK di Pendaftaran FO, tidak perlu didaftarkan ulang. Bila pasien itu sudah dihapus permanen, lepaskan NIK-nya dari halaman Sampah Pasien.',
+                    ]);
+                }
+
+                if (str_contains(mb_strtolower($exception->getMessage()), 'nik')) {
+                    throw ValidationException::withMessages([
+                        'nik' => 'NIK ini sudah terdaftar di klinik.',
+                        'form' => 'NIK Anda sudah terdaftar di Klinik Klinika Medika Utama. Bila sudah punya akun portal, silakan Masuk (atau gunakan lupa password). Bila belum pernah membuat akun (misalnya didaftarkan langsung di klinik), hubungi Front Office untuk dibuatkan akun portal.',
+                    ]);
+                }
+
                 throw ValidationException::withMessages($errors ?: ['form' => $exception->getMessage()]);
             }
 
             throw $exception;
         }
 
+        $patientId = $this->recordForFrontOffice($response->array(), $data);
+
+        // Pasien masuk portal dengan NIK atau No. HP; backend login tetap memakai email ini.
+        PatientLoginIdentity::remember($data['email'], $data['nik'], $data['phone'], $patientId);
+
+        // Didaftarkan petugas FO (login CMS): langsung kembali ke Pendaftaran FO dengan pasien ini terpilih.
+        if (app(ApiSession::class)->check('cms')) {
+            Inertia::flash('success', "{$data['fullName']} berhasil didaftarkan. Pilih tujuan & paket, lalu tanda tangan persetujuan.");
+
+            return to_route('cms.front-office.registration', $patientId ? ['patient' => $patientId] : ['search' => $data['nik']]);
+        }
+
         Inertia::flash('registration', [
             'message' => $response->message ?: 'Pendaftaran berhasil. Silakan verifikasi email Anda.',
-            'verificationUrl' => $this->localVerificationUrl($response->array()),
+            'name' => $data['fullName'],
+            // Mode petugas FO: tautan langsung ke Pendaftaran FO dengan pasien ini terpilih.
+            'frontOfficeUrl' => app(ApiSession::class)->check('cms')
+                ? route('cms.front-office.registration', $patientId ? ['patient' => $patientId] : ['search' => $data['nik']])
+                : null,
+            // Hanya mode uji coba; di production link dikirim lewat email (lihat config services.meidac).
+            'verificationUrl' => config('services.meidac.show_verification_link') ? $this->localVerificationUrl($response->array()) : null,
         ]);
 
         return to_route('register');
@@ -132,5 +173,45 @@ class PatientRegisterController extends Controller
         return isset($query['email'], $query['token'])
             ? route('verify-email', ['email' => $query['email'], 'token' => $query['token']])
             : $url;
+    }
+
+    /**
+     * Pasien yang didaftarkan lewat /register (oleh pasien sendiri atau FO) tampil di
+     * Pendaftaran FO sebagai "Pasien baru hari ini". Id diambil dari respons backend;
+     * bila tidak ada dan yang mendaftarkan petugas CMS yang sedang login, dicari lewat NIK.
+     *
+     * @param  array<string, mixed>  $created
+     * @param  array<string, mixed>  $data
+     */
+    private function recordForFrontOffice(array $created, array $data): ?int
+    {
+        // Hanya id yang jelas milik pasien yang dipakai: id di level atas respons bisa saja id akun.
+        $patient = is_array($created['patient'] ?? null) ? $created['patient'] : [];
+        $id = $patient['id'] ?? $created['patientId'] ?? null;
+        $medicalRecordNumber = $patient['medicalRecordNumber'] ?? $created['medicalRecordNumber'] ?? null;
+
+        // Didaftarkan petugas yang login CMS: pastikan lewat NIK agar tidak tertukar dengan pasien lain.
+        if (app(ApiSession::class)->check('cms')) {
+            $match = collect(rescue(fn () => $this->api->as('cms')->get('cms/patients', ['search' => $data['nik'], 'limit' => 10])->array(), [], false))
+                ->first(fn ($row) => is_array($row) && (string) ($row['nik'] ?? '') === (string) $data['nik']);
+            $id = $match['id'] ?? $id;
+            $medicalRecordNumber = $match['medicalRecordNumber'] ?? $medicalRecordNumber;
+        }
+
+        if ($id === null) {
+            return null;
+        }
+
+        NewPatientsToday::record([
+            'id' => (int) $id,
+            'name' => (string) $data['fullName'],
+            'medicalRecordNumber' => $medicalRecordNumber,
+            'nik' => (string) $data['nik'],
+            'company' => $data['companySelection'] === self::OTHER_COMPANY
+                ? ($data['companyNameOther'] ?? null)
+                : collect(rescue(fn () => $this->api->cachedGet('public/companies')->array(), [], false))->firstWhere('id', (int) $data['companySelection'])['name'] ?? null,
+        ]);
+
+        return (int) $id;
     }
 }

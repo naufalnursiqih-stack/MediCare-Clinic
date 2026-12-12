@@ -14,6 +14,8 @@ import { getTodayDate } from '@/lib/utils';
 import type { Company, Patient } from '@/types/api';
 
 type PatientFormProps = {
+    /** Dibuka dari Pendaftaran FO: setelah disimpan kembali ke sana. */
+    returnTo?: 'pendaftaran' | null;
     patient: Patient | null;
     companies: Company[];
 };
@@ -22,7 +24,7 @@ type PatientFormProps = {
  * Tambah pasien dari loket (POST /cms/patients) atau ubah data pasien (PATCH /cms/patients/{id}).
  * Backend hanya mengizinkan perubahan NIK, nama, telepon, alamat, perusahaan, dan posisi.
  */
-export default function PatientForm({ patient, companies }: PatientFormProps) {
+export default function PatientForm({ patient, companies, returnTo }: PatientFormProps) {
     const isEdit = patient !== null;
     const employment = patient?.currentEmployment;
 
@@ -67,6 +69,7 @@ export default function PatientForm({ patient, companies }: PatientFormProps) {
                 companySelection: data.companySelection,
                 companyNameOther: data.companyNameOther,
                 position: data.position,
+                returnTo,
             }));
             form.patch(`/cms/patients/${patient.id}`);
             return;
@@ -74,6 +77,7 @@ export default function PatientForm({ patient, companies }: PatientFormProps) {
 
         form.transform((data) => ({
             ...data,
+            returnTo,
             provinceName: regionName(regions.provinces.items, data.provinceId),
             regencyName: regionName(regions.regencies.items, data.regencyId),
             districtName: regionName(regions.districts.items, data.districtId),

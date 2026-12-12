@@ -7,10 +7,12 @@ use App\Enums\ResultFlag;
 use App\Enums\StationStatus;
 use App\Enums\UnitPosition;
 use App\Http\Resources\UnitWorkItemResource;
+use App\Models\PatientPhoto;
 use App\Models\StationAttachment;
+use App\Models\StationRevision;
 use App\Models\VisitStation;
 use App\Services\Clinic\PatientBoard;
-use App\Services\Mcu\UnitResultForms;
+use App\Services\Clinic\ResultRevisions;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -76,20 +78,24 @@ class ReadingController extends UnitController
 
         return Inertia::render('cms/units/reading-form', [
             'item' => new UnitWorkItemResource($station),
+            // Foto pasien untuk mencocokkan identitas sebelum diperiksa.
+            'photo' => PatientPhoto::urlFor($station->visit->patient_id),
             'schema' => $this->forms->schema($station->station),
             'measurements' => $measurements,
             'measurementSummary' => $this->forms->summary($station->station, $measurements),
             'nurseNotes' => $station->nurse_notes,
-            'labFlags' => UnitResultForms::LAB_FLAGS,
             'attachments' => $station->attachments->map(fn (StationAttachment $attachment) => $attachment->toRow()),
             'reading' => [
                 'reading' => $station->reading,
                 'notes' => $station->reading_notes,
+                'fields' => $station->reading_fields ?? (object) [],
                 'flag' => $station->flag?->value,
                 'readBy' => $station->read_by,
                 'readAt' => $station->read_at?->toIso8601String(),
             ],
             'canEdit' => $this->isEditableByDoctor($station),
+            'canRevise' => $this->isRevisableByDoctor($station),
+            'revisions' => $this->revisionRows($station),
             'nextId' => $this->nextAwaiting($station)?->id,
         ]);
     }
@@ -101,23 +107,39 @@ class ReadingController extends UnitController
     {
         $this->authorizeStation($station, UnitPosition::Doctor);
         $station->load('visit.fitToWork');
-        abort_unless($this->isEditableByDoctor($station), 403, 'Hasil ini belum dikirim nakes atau resume sudah diputuskan.');
+        $isRevision = $this->isRevisableByDoctor($station);
+        abort_unless($this->isEditableByDoctor($station) || $isRevision, 403, 'Hasil ini belum dikirim nakes.');
 
         $type = $station->station;
+        $readingFields = $this->forms->readingFields($type);
         $data = $request->validate([
-            'reading' => ['required', Rule::in(array_column($this->forms->conclusions($type), 'value'))],
+            // Unit dengan isian teks (Audiometri) tidak memakai pilihan kesimpulan.
+            'reading' => $readingFields === [] ? ['required', Rule::in(array_column($this->forms->conclusions($type), 'value'))] : ['prohibited'],
+            ...collect($readingFields)->mapWithKeys(fn (array $field) => ["reading_fields.{$field['key']}" => ['required', 'string', 'max:500']])->all(),
             'flag' => ['required', Rule::enum(ResultFlag::class)],
             'reading_notes' => ['nullable', 'string', 'max:2000'],
+            // Bacaan setelah resume diputuskan hanya bisa direvisi dengan alasan.
+            'revision_reason' => $isRevision ? ResultRevisions::reasonRules() : ['prohibited'],
         ], [
             'reading.required' => 'Pilih kesimpulan.',
+            'reading_fields.*.required' => 'Wajib diisi.',
+            ...ResultRevisions::reasonMessages(),
         ]);
 
         $name = $this->session->name('cms');
+
+        if ($isRevision) {
+            app(ResultRevisions::class)->record($station, StationRevision::ROLE_DOCTOR, $data['revision_reason'], $name);
+        }
         $summary = $this->forms->summary($type, $station->measurements ?? []);
         $notes = trim((string) ($data['reading_notes'] ?? ''));
 
+        $fieldValues = $readingFields === [] ? null : collect($readingFields)->mapWithKeys(fn (array $field) => [$field['key'] => trim((string) $data['reading_fields'][$field['key']])])->all();
+        $conclusion = $fieldValues === null ? $this->forms->conclusionLabel($type, $data['reading']) : $this->forms->readingFieldsText($type, $fieldValues);
+
         $station->update([
-            'reading' => $data['reading'],
+            'reading' => $data['reading'] ?? null,
+            'reading_fields' => $fieldValues,
             'reading_notes' => $notes !== '' ? $notes : null,
             'flag' => $data['flag'],
             'read_by' => $name,
@@ -125,12 +147,14 @@ class ReadingController extends UnitController
             'status' => StationStatus::Done,
             'recorded_by' => $name,
             'finished_at' => now(),
-            'result' => $this->forms->conclusionLabel($type, $data['reading'])
+            'result' => $conclusion
                 .($summary !== '' ? " ({$summary})" : '')
                 .($notes !== '' ? ". {$notes}" : ''),
         ]);
 
-        Inertia::flash('success', "{$type->label()} · {$station->visit->patient_name} selesai dibaca.");
+        Inertia::flash('success', $isRevision
+            ? "Revisi bacaan {$type->label()} · {$station->visit->patient_name} tersimpan. Poli MCU diminta meninjau ulang."
+            : "{$type->label()} · {$station->visit->patient_name} selesai dibaca.");
         $next = $this->nextAwaiting($station);
 
         return $next ? to_route('cms.units.reading.show', $next) : to_route('cms.units.reading');

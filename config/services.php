@@ -39,9 +39,27 @@ return [
     | Backend API MEIDAC (Fase 1). Semua data pasien, perusahaan, paket MCU,
     | dan pemeriksaan diambil dari API ini lewat App\Services\Meidac\MeidacApi.
     */
+    // Rahasia untuk endpoint Vercel Cron (Authorization: Bearer <CRON_SECRET>).
+    'cron_secret' => env('CRON_SECRET', ''),
+
+    /*
+    | WhatsApp otomatis ke pasien lewat gateway Fonnte (https://fonnte.com).
+    | Token kosong = pesan hanya dicatat di riwayat, tidak dikirim.
+    */
+    'whatsapp' => [
+        'token' => env('WHATSAPP_TOKEN', ''),
+        'url' => env('WHATSAPP_API_URL', 'https://api.fonnte.com/send'),
+        'timeout' => (int) env('WHATSAPP_TIMEOUT', 5),
+        'clinic_name' => env('CLINIC_NAME', 'Klinik Klinika Medika Utama'),
+    ],
+
     'meidac' => [
         'url' => env('MEIDAC_API_URL', 'https://meidac.ftr-lab.web.id'),
         'timeout' => (int) env('MEIDAC_API_TIMEOUT', 20),
+
+        // Mode uji coba: link verifikasi email ditampilkan di layar setelah pendaftaran (backend belum mengirim email).
+        // Set ke false saat go-live, setelah backend bisa mengirim email verifikasi.
+        'show_verification_link' => (bool) env('MEIDAC_SHOW_VERIFICATION_LINK', true),
     ],
 
 ];

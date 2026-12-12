@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Cms\Finance;
 use App\Enums\PriceChangeType;
 use App\Http\Controllers\Cms\CmsController;
 use App\Http\Controllers\Cms\McuPackageController;
+use App\Models\ArchivedCompany;
 use App\Models\ClinicSetting;
 use App\Models\McuPackageAddon;
 use App\Models\PriceChangeLog;
@@ -177,7 +178,7 @@ class PriceController extends CmsController
     {
         $items = $this->api->get('companies', ['limit' => 100])->array();
 
-        return collect(array_is_list($items) ? $items : ($items['items'] ?? []))
+        return collect(ArchivedCompany::withoutArchived(array_is_list($items) ? $items : ($items['items'] ?? [])))
             ->map(fn (array $item) => ['id' => (int) $item['id'], 'code' => $item['code'] ?? null, 'name' => $item['name'] ?? null])
             ->sortBy('name')
             ->values()

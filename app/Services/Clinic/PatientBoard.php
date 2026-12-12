@@ -67,8 +67,8 @@ class PatientBoard
                 'statusLabel' => $visit->status->label(),
                 'registeredAt' => $visit->registered_at?->toIso8601String(),
                 'hasMeasurements' => (bool) $visit->examination?->hasMeasurements(),
-                // Stasiun tempat pasien sedang diperiksa; unit lain belum bisa memanggilnya.
-                'busyAt' => $visit->stations->first(fn (VisitStation $station) => $station->status === StationStatus::InProgress)?->station->label(),
+                // Stasiun tempat pasien sedang diperiksa / dipanggil; unit lain belum bisa memanggilnya.
+                'busyAt' => $this->busyLabel($visit),
                 'unitStations' => $visit->stations
                     ->filter(fn (VisitStation $station) => in_array($station->station, $unitStations, true))
                     ->map(fn (VisitStation $station) => [
@@ -84,6 +84,18 @@ class PatientBoard
             ->all();
     }
 
+    private function busyLabel(PatientVisit $visit): ?string
+    {
+        $busy = $visit->stations->first(fn (VisitStation $station) => $station->status === StationStatus::InProgress)
+            ?? $visit->stations->first(fn (VisitStation $station) => $station->status === StationStatus::Called);
+
+        if ($busy === null) {
+            return null;
+        }
+
+        return ($busy->status === StationStatus::Called ? 'Dipanggil ke ' : 'Sedang di ').$busy->station->label();
+    }
+
     /**
      * Unit/poli tempat pasien berada: stasiun MCU yang sedang/akan dikunjungi, atau poli tujuan.
      */
@@ -93,7 +105,7 @@ class PatientBoard
             return $visit->destination_poli ?? 'Poli Umum';
         }
 
-        $station = $visit->stations->first(fn (VisitStation $station) => $station->status === StationStatus::InProgress)
+        $station = $visit->stations->first(fn (VisitStation $station) => in_array($station->status, [StationStatus::InProgress, StationStatus::Called], true))
             ?? $visit->stations->first(fn (VisitStation $station) => $station->status === StationStatus::Waiting);
 
         return $station?->station->label() ?? 'Poli MCU';

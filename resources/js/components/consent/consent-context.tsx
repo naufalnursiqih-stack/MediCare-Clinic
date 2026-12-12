@@ -5,9 +5,9 @@ import type { ConsentDecision, ConsentDocumentKey } from '@/types';
 type Decisions = Partial<Record<ConsentDocumentKey, ConsentDecision | null>>;
 
 type ConsentContextValue = {
-    /** Pilihan pasien per dokumen (`null` = belum dipilih). */
+    /** Persetujuan pasien per dokumen (`AGREE` = sudah dicentang, `null` = belum). */
     decisions: Decisions;
-    setDecision: (key: ConsentDocumentKey, decision: ConsentDecision) => void;
+    setDecision: (key: ConsentDocumentKey, decision: ConsentDecision | null) => void;
 
     /** Gambar tanda tangan (data URL PNG). */
     signature: string | null;
@@ -22,7 +22,7 @@ const ConsentContext = createContext<ConsentContextValue | null>(null);
 const EMPTY_DECISIONS: Decisions = {};
 
 /**
- * Menyimpan pilihan persetujuan selama pasien berpindah antara halaman
+ * Menyimpan persetujuan yang sudah dicentang selama pasien berpindah antara halaman
  * `/consent` dan halaman baca dokumen `/consent/{document}`.
  */
 export function ConsentProvider({ children }: { children: ReactNode }) {
@@ -30,7 +30,7 @@ export function ConsentProvider({ children }: { children: ReactNode }) {
     const [signature, setSignature] = useState<string | null>(null);
     const [isPreviewOpen, setIsPreviewOpen] = useState(false);
 
-    function setDecision(key: ConsentDocumentKey, decision: ConsentDecision) {
+    function setDecision(key: ConsentDocumentKey, decision: ConsentDecision | null) {
         setDecisions((previous) => ({ ...previous, [key]: decision }));
     }
 

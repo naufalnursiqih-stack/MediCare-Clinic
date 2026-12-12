@@ -42,6 +42,20 @@ abstract class CmsController extends Controller
     }
 
     /**
+     * Pohon checklist untuk isi paket: tanpa unit Treadmill, karena Treadmill diatur sebagai
+     * tambahan berbayar (centang + nominal) di form paket, bukan bagian isi paket.
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    protected function packageChecklistTree(?int $packageId = null): array
+    {
+        return array_values(array_filter(
+            $this->examinationTree($packageId),
+            fn (array $unit) => ! preg_match('/treadmill/i', ($unit['name'] ?? '').' '.($unit['code'] ?? '')),
+        ));
+    }
+
+    /**
      * Pohon checklist pemeriksaan (GET /api/v1/examinations/grouped).
      *
      * @return array<int, array<string, mixed>>

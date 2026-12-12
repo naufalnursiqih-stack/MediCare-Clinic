@@ -21,6 +21,11 @@ export default function Slip({ visit }: { visit: Visit }) {
             description={visit.purpose === 'MCU' ? 'Serahkan slip ini kepada pasien. Stasiun dicentang petugas tiap unit.' : 'Serahkan slip ini kepada pasien. Pasien menunggu dipanggil di Poli Umum.'}
             actions={
                 <>
+                    {visit.consentSigned !== false && (
+                        <Link href={`/cms/front-office/kunjungan/${visit.id}/consent`} className={buttonClass.secondary}>
+                            Consent ke resume
+                        </Link>
+                    )}
                     <Link href="/cms/front-office/pendaftaran" className={buttonClass.secondary}>
                         <UserPlus size={16} />
                         Pasien berikutnya
@@ -32,13 +37,30 @@ export default function Slip({ visit }: { visit: Visit }) {
                 </>
             }
         >
+            {visit.intakePending && (
+                <p className="mx-auto mb-4 w-full max-w-sm rounded-xl border border-violet-200 bg-violet-50 px-4 py-3 text-sm text-violet-900 print:hidden">
+                    Tanda vital diukur saat pasien dipanggil dari menu Antrian.
+                </p>
+            )}
+            {visit.consentSigned === false && !visit.intakePending && (
+                <p className="mx-auto mb-4 w-full max-w-sm rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900 print:hidden">
+                    Pasien belum menandatangani persetujuan.{' '}
+                    <Link href={`/cms/front-office/kunjungan/${visit.id}/consent`} className="font-semibold underline">
+                        Tanda tangan di layar FO
+                    </Link>
+                </p>
+            )}
             <div className="mx-auto w-full max-w-sm rounded-2xl border border-dashed border-slate-300 bg-white p-6 text-center shadow-sm print:max-w-none print:border-0 print:shadow-none">
-                <p className="text-sm font-bold text-navy">KLINIK SAGRAHA HUSADA</p>
+                <p className="text-sm font-bold text-navy">KLINIK KLINIKA MEDIKA UTAMA</p>
                 <p className="text-xs text-slate-500">
                     {formatLongDate(visit.visitDate)} · {formatTime(visit.registeredAt)}
                 </p>
 
                 <p className="my-4 font-mono text-5xl font-bold tracking-wider text-navy">{visit.queueNumber}</p>
+
+                {visit.intakePending && (
+                    <p className="-mt-2 mb-3 text-xs font-semibold text-slate-600">Tunggu nomor Anda dipanggil ke meja Tanda Vital</p>
+                )}
 
                 <p className="font-bold text-navy">{visit.patient.name}</p>
                 <p className="text-xs text-slate-500">
@@ -49,7 +71,6 @@ export default function Slip({ visit }: { visit: Visit }) {
                         <p className="mt-2 inline-flex rounded-full bg-primary-soft px-3 py-1 text-xs font-semibold text-primary">
                             MCU {visit.mcuTypeLabel} · {visit.packageName}
                             {visit.includesTreadmill && ' + Treadmill'}
-                            {visit.includesVisus && ' + Visus'}
                         </p>
                         {visit.totalPrice !== null && (
                             <p className="mt-1 text-xs text-slate-500">

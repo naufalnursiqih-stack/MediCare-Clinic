@@ -3,7 +3,9 @@
     "framework": null,
     "buildCommand": "npm run build",
     "outputDirectory": "public",
-    "regions": ["sin1"],
+    "regions": [
+        "sin1"
+    ],
     "functions": {
         "api/index.php": {
             "runtime": "vercel-php@0.9.0",
@@ -11,10 +13,21 @@
         }
     },
     "routes": [
-        { "src": "/", "dest": "/api/index.php" },
-        { "src": "/index.php", "dest": "/api/index.php" },
-        { "handle": "filesystem" },
-        { "src": "/(.*)", "dest": "/api/index.php" }
+        {
+            "src": "/",
+            "dest": "/api/index.php"
+        },
+        {
+            "src": "/index.php",
+            "dest": "/api/index.php"
+        },
+        {
+            "handle": "filesystem"
+        },
+        {
+            "src": "/(.*)",
+            "dest": "/api/index.php"
+        }
     ],
     "env": {
         "APP_ENV": "production",
@@ -27,5 +40,11 @@
         "VIEW_COMPILED_PATH": "/tmp",
         "LOG_CHANNEL": "stderr",
         "INERTIA_SSR_ENABLED": "false"
-    }
+    },
+    "crons": [
+        {
+            "path": "/cron/kunjungan-kedaluwarsa",
+            "schedule": "1 16 * * *"
+        }
+    ]
 }

@@ -14,7 +14,7 @@ export default function GeneralServices() {
                 description="Menyediakan berbagai layanan pemeriksaan kesehatan, konsultasi medis, dan pemeriksaan penunjang. Berikut merupakan informasi mengenai jenis layanan yang tersedia."
                 categories={generalServices}
                 listLabel="Cakupan Layanan"
-                footnote="Informasi layanan Klinik Sagraha Husada. Ketersediaan pemeriksaan mengikuti fasilitas dan ketentuan operasional klinik."
+                footnote="Informasi layanan Klinik Klinika Medika Utama. Ketersediaan pemeriksaan mengikuti fasilitas dan ketentuan operasional klinik."
             />
         </PatientLayout>
     );

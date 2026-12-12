@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Support\ImageDataUrl;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Carbon;
 
@@ -19,6 +20,9 @@ class PatientPhoto extends Model
 {
     /** Batas ukuran data URL (±375 KB gambar). */
     public const MAX_LENGTH = 500_000;
+
+    /** Lebar maksimal foto yang disimpan (px). */
+    public const MAX_WIDTH = 480;
 
     protected $fillable = ['patient_id', 'photo', 'taken_by'];
 
@@ -50,6 +54,9 @@ class PatientPhoto extends Model
      */
     public static function store(int $patientId, string $photo, ?string $takenBy): self
     {
+        // Diperkecil di server (lebar maks. 480 px, JPEG) agar hemat penyimpanan.
+        $photo = ImageDataUrl::shrink($photo, self::MAX_WIDTH);
+
         return self::query()->updateOrCreate(['patient_id' => $patientId], ['photo' => $photo, 'taken_by' => $takenBy]);
     }
 
@@ -60,6 +67,6 @@ class PatientPhoto extends Model
      */
     public static function rules(): array
     {
-        return ['required', 'string', 'starts_with:data:image/jpeg;base64,data:image/png;base64', 'max:'.self::MAX_LENGTH];
+        return ['required', 'string', 'max:'.self::MAX_LENGTH, ImageDataUrl::rule(['image/jpeg', 'image/png'])];
     }
 }

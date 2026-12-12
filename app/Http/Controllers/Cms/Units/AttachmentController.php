@@ -26,7 +26,8 @@ class AttachmentController extends UnitController
     {
         $this->authorizeStation($station, UnitPosition::Nurse);
         $station->load('visit.fitToWork');
-        abort_unless($this->isEditableByNurse($station), 403, 'Hasil ini sudah dibaca dokter atau resume sudah diputuskan.');
+        // Saat revisi, file baru boleh ditambahkan; file lama tidak dihapus agar riwayat tetap ada.
+        abort_unless($this->isEditableByNurse($station) || $this->isRevisableByNurse($station), 403, 'Hasil ini sudah dibaca dokter atau resume sudah diputuskan.');
 
         $request->validate([
             'file' => ['required', 'file', 'mimetypes:'.implode(',', StationAttachment::MIME_TYPES), 'max:'.(StationAttachment::MAX_BYTES / 1024)],

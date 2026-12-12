@@ -26,11 +26,8 @@ class ConsultationController extends Controller
     public function show(PatientVisit $visit): Response
     {
         $this->ensureReadyForDoctor($visit);
+        // Membuka halaman tidak mengubah status; dokter menekan "Mulai periksa" (lihat start()).
         $visit->load(['examination', 'consultation']);
-
-        if ($visit->status === VisitStatus::Waiting) {
-            $visit->update(['status' => VisitStatus::InProgress]);
-        }
 
         $consultation = $visit->consultation;
 
@@ -51,6 +48,26 @@ class ConsultationController extends Controller
             'examinedBy' => $consultation?->examined_by,
             'history' => $this->previousConsultations($visit),
         ]);
+    }
+
+    /**
+     * Tombol "Mulai periksa": kunjungan menjadi "Sedang diperiksa".
+     */
+    public function start(PatientVisit $visit): RedirectResponse
+    {
+        $this->ensureReadyForDoctor($visit);
+
+        DB::transaction(function () use ($visit) {
+            $locked = PatientVisit::query()->lockForUpdate()->findOrFail($visit->id);
+
+            if ($locked->status === VisitStatus::Waiting) {
+                $locked->update(['status' => VisitStatus::InProgress]);
+            }
+        });
+
+        Inertia::flash('success', "Pemeriksaan {$visit->patient_name} dimulai.");
+
+        return to_route('cms.poli-umum.consultation', $visit);
     }
 
     /**

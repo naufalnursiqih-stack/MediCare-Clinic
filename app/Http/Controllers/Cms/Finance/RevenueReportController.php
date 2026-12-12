@@ -35,7 +35,7 @@ class RevenueReportController extends Controller
             $write = fn (array $row) => fputcsv($output, $row, ';', '"', '');
             $summary = $report['summary'];
 
-            $write(['Laporan Pendapatan Klinik Medicare', $report['period']]);
+            $write(['Laporan Pendapatan Klinik Klinika Medika Utama', $report['period']]);
             $write([]);
             $write(['Ringkasan', 'Jumlah', 'Nominal']);
             $write(['Total pendapatan diterima', '', $summary['received']]);

@@ -21,12 +21,4 @@ enum FitStatus: string
             self::Unfit => 'Unfit',
         };
     }
-
-    /**
-     * Masa berlaku sertifikat (hari). Temporary Unfit dievaluasi ulang setelah 30 hari.
-     */
-    public function validDays(): int
-    {
-        return $this === self::TemporaryUnfit ? 30 : 365;
-    }
 }

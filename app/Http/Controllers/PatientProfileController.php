@@ -2,6 +2,8 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\ArchivedCompany;
+use App\Models\PatientLoginIdentity;
 use App\Models\PatientPhoto;
 use App\Models\PatientVisit;
 use App\Services\Meidac\CurrentPatient;
@@ -38,7 +40,7 @@ class PatientProfileController extends Controller
             'profile' => $profile,
             'visits' => $visits,
             'photo' => PatientPhoto::urlFor($this->patient->id()),
-            'companies' => Inertia::defer(fn () => rescue(fn () => $this->api->cachedGet('public/companies')->array(), [], false)),
+            'companies' => Inertia::defer(fn () => ArchivedCompany::withoutArchived(rescue(fn () => $this->api->cachedGet('public/companies')->array(), [], false))),
         ]);
     }
 
@@ -70,6 +72,9 @@ class PatientProfileController extends Controller
         if ($response->array() !== []) {
             $this->patient->remember($response->array());
         }
+
+        // No. HP baru langsung bisa dipakai login portal.
+        PatientLoginIdentity::remember(null, null, $data['phone'], $this->patient->id());
 
         Inertia::flash('success', $response->message ?: 'Profil berhasil diperbarui.');
 

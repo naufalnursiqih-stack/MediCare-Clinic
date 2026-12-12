@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Cms\FrontOffice;
 use App\Enums\McuType;
 use App\Enums\VisitStatus;
 use App\Http\Controllers\Cms\CmsController;
+use App\Models\ArchivedCompany;
 use App\Models\McuBatch;
 use App\Models\McuBatchParticipant;
 use App\Models\PatientVisit;
@@ -51,7 +52,7 @@ class BatchController extends CmsController
 
         return Inertia::render('cms/front-office/batches/index', [
             'batches' => $batches,
-            'companies' => Inertia::defer(fn () => $this->api->cachedGet('companies', ['limit' => 100, 'status' => 'ACTIVE'])->array()),
+            'companies' => Inertia::defer(fn () => ArchivedCompany::withoutArchived($this->api->cachedGet('companies', ['limit' => 100, 'status' => 'ACTIVE'])->array())),
             'mcuTypes' => collect(McuType::cases())->map(fn (McuType $type) => ['value' => $type->value, 'label' => $type->label()]),
         ]);
     }
@@ -151,7 +152,7 @@ class BatchController extends CmsController
         $openVisit = PatientVisit::query()
             ->whereDate('visit_date', today())
             ->where('nik', $participant->nik)
-            ->where('status', '!=', VisitStatus::Done)
+            ->whereNotIn('status', VisitStatus::closed())
             ->latest()
             ->first();
 

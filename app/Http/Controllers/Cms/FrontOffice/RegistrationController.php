@@ -2,21 +2,26 @@
 
 namespace App\Http\Controllers\Cms\FrontOffice;
 
-use App\Enums\McuStation;
 use App\Enums\McuType;
 use App\Enums\VisitPurpose;
 use App\Enums\VisitStatus;
 use App\Http\Controllers\Cms\CmsController;
 use App\Http\Resources\VisitResource;
+use App\Models\ArchivedCompany;
 use App\Models\ClinicSetting;
 use App\Models\McuPackageAddon;
+use App\Models\PatientLoginIdentity;
 use App\Models\PatientPhoto;
 use App\Models\PatientVisit;
+use App\Models\TrashedPatient;
+use App\Models\VisitConsentLog;
+use App\Services\Clinic\VisitConsents;
 use App\Services\Mcu\Anthropometry;
 use App\Services\Mcu\McuPackageCatalog;
 use App\Services\Mcu\VisitRegistrar;
 use App\Services\Meidac\MeidacApi;
 use App\Support\ApiSession;
+use App\Support\NewPatientsToday;
 use App\Support\PatientSnapshot;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -47,33 +52,66 @@ class RegistrationController extends CmsController
         parent::__construct($api);
     }
 
-    public function index(Request $request): Response
+    public function index(Request $request, VisitConsents $consents): Response
     {
+        // Kunjungan portal kemarin yang belum disubmit ditandai Kedaluwarsa (cadangan bila cron belum jalan).
+        $consents->expireOverdue();
+
         $search = trim((string) $request->query('search', ''));
         $portalVisit = $request->query('visit')
             ? PatientVisit::query()->where('status', VisitStatus::WaitingRegistration)->find($request->query('visit'))
             : null;
         $patientId = $portalVisit?->patient_id ?? $request->integer('patient') ?: null;
+
+        // Pasien di Sampah tidak bisa didaftarkan.
+        if (TrashedPatient::isTrashed($patientId)) {
+            Inertia::flash('error', 'Pasien ini ada di Sampah Pasien dan tidak bisa didaftarkan. Pulihkan dulu oleh Super User.');
+            $patientId = null;
+        }
+
         $patient = $patientId ? $this->api->get("cms/patients/{$patientId}")->array() : null;
+        PatientLoginIdentity::rememberPatient($patient ?? []);
         $snapshot = $patient ? PatientSnapshot::fromApi($patient) : null;
+
+        if ($patientId && $snapshot) {
+            NewPatientsToday::forgetIfMismatched((int) $patientId, $snapshot['nik'] ?? null);
+        }
 
         return Inertia::render('cms/front-office/registration', [
             'search' => $search,
             'searchResults' => mb_strlen($search) >= 3
-                ? $this->api->get('cms/patients', ['search' => $search, 'limit' => 8])->array()
+                ? TrashedPatient::withoutTrashed($this->api->get('cms/patients', ['search' => $search, 'limit' => 8])->array())
                 : [],
+            'newPatients' => NewPatientsToday::pending(),
             'portalVisits' => VisitResource::collection(
                 PatientVisit::query()
                     ->whereDate('visit_date', today())
                     ->where('status', VisitStatus::WaitingRegistration)
+                    // Yang sudah tiba di klinik di atas (urut nomor antrean), lalu yang belum tiba.
+                    ->orderByRaw('arrived_at is null')
+                    ->orderBy('queue_sequence')
                     ->latest('consented_at')
-                    ->orderByDesc('queue_sequence')
                     ->get(),
             ),
+            // Pasien yang menekan "Saya belum setuju / ada pertanyaan": perlu dijelaskan petugas.
+            'consentQuestions' => PatientVisit::query()
+                ->whereDate('visit_date', today())
+                ->where('status', VisitStatus::ConsentQuestion)
+                ->with(['consentLogs'])
+                ->latest('updated_at')
+                ->get()
+                ->map(fn (PatientVisit $visit) => [
+                    ...VisitResource::make($visit)->resolve(),
+                    'question' => $visit->consentLogs->firstWhere('action', VisitConsentLog::QUESTION)?->note,
+                    'askedAt' => $visit->consentLogs->firstWhere('action', VisitConsentLog::QUESTION)?->created_at?->toIso8601String(),
+                ]),
             'portalVisit' => $portalVisit ? VisitResource::make($portalVisit) : null,
             'patient' => $patient,
             'photo' => $patientId ? PatientPhoto::urlFor($patientId) : null,
             'packageOptions' => $snapshot ? $this->packageOptionsWithAddons($snapshot['company_id'], $snapshot['gender']) : null,
+            // Pasien masih terhubung ke perusahaan yang sudah dihapus: paket kontraknya tidak akan muncul.
+            'patientCompanyId' => $snapshot['company_id'] ?? null,
+            'companyArchived' => $snapshot && $snapshot['company_id'] && ArchivedCompany::isArchived((int) $snapshot['company_id']),
             'selfPayOptions' => $snapshot && $snapshot['company_id'] ? $this->packageOptionsWithAddons(null, $snapshot['gender']) : null,
             'measurements' => $snapshot ? $this->anthropometry->formData($portalVisit, $snapshot['nik']) : null,
             'treadmill' => [
@@ -83,6 +121,8 @@ class RegistrationController extends CmsController
             ],
             'mcuTypes' => collect(McuType::cases())->map(fn (McuType $type) => ['value' => $type->value, 'label' => $type->label()]),
             'consultationFee' => (float) ClinicSetting::consultationFee(),
+            // FO-4: checklist pemeriksaan paket terpilih (dimuat saat FO menekan "Edit pemeriksaan").
+            'packageTree' => Inertia::optional(fn () => $request->integer('tree_package') ? $this->packageChecklistTree($request->integer('tree_package')) : []),
         ]);
     }
 
@@ -99,8 +139,6 @@ class RegistrationController extends CmsController
                 ...$option,
                 'addons' => McuPackageAddon::pricesFor((int) $option['id']),
                 'includesVisus' => McuPackageAddon::includesVisus((int) $option['id']),
-                // Paket yang sudah berisi treadmill tidak dikenai biaya tambahan treadmill.
-                'includesTreadmill' => in_array(McuStation::Treadmill, $this->packages->stationsFor((int) $option['id']), true),
             ],
             $packageOptions['options'],
         );
@@ -114,6 +152,7 @@ class RegistrationController extends CmsController
     public function store(Request $request, ApiSession $session): RedirectResponse
     {
         $data = $this->validated($request);
+        abort_if(TrashedPatient::isTrashed((int) ($data['patient_id'] ?? 0)), 422, 'Pasien ini ada di Sampah Pasien.');
         $patient = $this->syncPatient($data);
 
         $visit = $this->registrar->register($this->withPayer(PatientSnapshot::fromApi($patient), $data), [
@@ -121,9 +160,19 @@ class RegistrationController extends CmsController
             'measured_by' => $session->name('cms'),
         ], PatientVisit::SOURCE_FRONT_OFFICE);
 
-        Inertia::flash('success', "Pendaftaran berhasil · antrean {$visit->queue_number}");
+        if (empty($data['measurements'])) {
+            // Nomor antrean langsung keluar; pasien menandatangani persetujuan di layar FO, lalu struk dicetak.
+            // Tanda vital diukur saat pasien dipanggil dari menu Antrian.
+            $visit->forceFill(['intake_pending' => true])->save();
+            Inertia::flash('success', "Pendaftaran berhasil · antrean {$visit->queue_number}. Minta pasien menandatangani persetujuan, lalu cetak struk.");
 
-        return to_route('cms.visits.slip', $visit);
+            return to_route('cms.front-office.consent', $visit);
+        }
+
+        Inertia::flash('success', "Pendaftaran berhasil · antrean {$visit->queue_number}. Minta pasien menandatangani persetujuan.");
+
+        // Pasien yang didaftarkan langsung di FO menandatangani consent di layar FO.
+        return to_route('cms.front-office.consent', $visit);
     }
 
     /**
@@ -141,7 +190,11 @@ class RegistrationController extends CmsController
             'measured_by' => $session->name('cms'),
         ]);
 
-        Inertia::flash('success', "Kunjungan portal terverifikasi · antrean {$visit->queue_number}");
+        if (empty($data['measurements'])) {
+            $visit->forceFill(['intake_pending' => true])->save();
+        }
+
+        Inertia::flash('success', "Kunjungan portal terverifikasi · antrean {$visit->queue_number}".(empty($data['measurements']) ? '. Panggil pasien untuk tanda vital dari menu Antrian.' : ''));
 
         return to_route('cms.visits.slip', $visit);
     }
@@ -183,8 +236,11 @@ class RegistrationController extends CmsController
         }
 
         $updated = $this->api->patch("cms/patients/{$patientId}", $changes)->array();
+        $updated = isset($updated['id']) ? $updated : $this->api->get("cms/patients/{$patientId}")->array();
+        PatientLoginIdentity::remember(null, $updated['nik'] ?? null, $updated['phone'] ?? null, $patientId);
+        PatientLoginIdentity::rememberPatient($updated);
 
-        return isset($updated['id']) ? $updated : $this->api->get("cms/patients/{$patientId}")->array();
+        return $updated;
     }
 
     /**
@@ -208,10 +264,16 @@ class RegistrationController extends CmsController
                 'work_area' => ['required', Rule::in(['SURFACE', 'UNDERGROUND'])],
                 'include_treadmill' => ['required', 'boolean'],
                 'self_pay' => ['sometimes', 'boolean'],
+                // FO-4: isi pemeriksaan & harga khusus kunjungan ini (paket utama tidak berubah).
+                'examination_ids' => ['nullable', 'array'],
+                'examination_ids.*' => ['integer'],
+                'custom_price' => ['nullable', 'numeric', 'min:0'],
+                'price_change_reason' => ['nullable', 'string', 'max:500'],
             ] : [
                 'complaint' => ['required', 'string', 'min:3', 'max:1000'],
             ]),
-            ...Anthropometry::rules(),
+            // Tanda vital boleh dikosongkan: diukur saat pasien dipanggil (bersama tanda tangan persetujuan).
+            ...($this->hasMeasurementInput($request) ? Anthropometry::rules() : []),
         ], [
             'mcu_package_id.required' => 'Pilih paket MCU.',
             'complaint.required' => 'Isi keluhan utama pasien.',
@@ -221,9 +283,16 @@ class RegistrationController extends CmsController
 
         return [
             ...$data,
+            // Checklist dibutuhkan untuk item tambahan di luar paket.
+            'examination_tree' => $isMcu && isset($data['examination_ids']) ? $this->packageChecklistTree((int) $data['mcu_package_id']) : [],
             'purpose' => $isMcu ? VisitPurpose::Mcu->value : VisitPurpose::General->value,
             'include_treadmill' => $isMcu ? (bool) $data['include_treadmill'] : false,
-            'measurements' => array_intersect_key($data, array_flip(Anthropometry::FIELDS)),
+            'measurements' => $this->hasMeasurementInput($request) ? array_intersect_key($data, array_flip(Anthropometry::FIELDS)) : [],
         ];
+    }
+
+    private function hasMeasurementInput(Request $request): bool
+    {
+        return collect(['height_cm', 'weight_kg', 'systolic', 'diastolic'])->contains(fn (string $field) => $request->filled($field));
     }
 }

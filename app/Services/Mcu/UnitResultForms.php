@@ -17,9 +17,6 @@ class UnitResultForms
     /** Visus lebih buruk dari 6/12 perlu perhatian. */
     private const SNELLEN_LIMIT = 3;
 
-    /** Frekuensi audiometri (Hz). */
-    public const AUDIO_FREQUENCIES = [500, 1000, 2000, 3000, 4000, 6000, 8000];
-
     /** Penanda per item lab. */
     public const LAB_FLAGS = ['NORMAL' => 'Normal', 'LOW' => 'Rendah', 'HIGH' => 'Tinggi', 'ABNORMAL' => 'Abnormal', 'CRITICAL' => 'Kritis'];
 
@@ -39,7 +36,36 @@ class UnitResultForms
             'requiresAttachment' => $station->requiresAttachment(),
             'fields' => $this->fields($station),
             'conclusions' => $this->conclusions($station),
+            'readingFields' => $this->readingFields($station),
         ];
+    }
+
+    /**
+     * Isian bacaan dokter berupa teks (dipakai bila unit tidak memakai pilihan kesimpulan).
+     *
+     * @return array<int, array{key: string, label: string}>
+     */
+    public function readingFields(McuStation $station): array
+    {
+        return match ($station) {
+            McuStation::Audiometry => [
+                ['key' => 'auris_dextra', 'label' => 'Auris Dextra'],
+                ['key' => 'auris_sinistra', 'label' => 'Auris Sinistra'],
+            ],
+            default => [],
+        };
+    }
+
+    /**
+     * Teks hasil dari isian bacaan dokter, mis. "Auris Dextra: normal; Auris Sinistra: tuli ringan".
+     *
+     * @param  array<string, mixed>  $values
+     */
+    public function readingFieldsText(McuStation $station, array $values): string
+    {
+        return collect($this->readingFields($station))
+            ->map(fn (array $field) => $field['label'].': '.trim((string) ($values[$field['key']] ?? '-')))
+            ->implode('; ');
     }
 
     /**
@@ -63,10 +89,8 @@ class UnitResultForms
                 $number('fvc', 'FVC', 'L'),
                 $number('fev1', 'FEV1', 'L'),
             ],
-            McuStation::Audiometry => [
-                ...array_map(fn (int $hz) => $number("right_{$hz}", "{$hz} Hz", 'dB', 'Telinga kanan'), self::AUDIO_FREQUENCIES),
-                ...array_map(fn (int $hz) => $number("left_{$hz}", "{$hz} Hz", 'dB', 'Telinga kiri'), self::AUDIO_FREQUENCIES),
-            ],
+            // Audiometri: nakes cukup mengunggah hasil alat (audiogram); dokter mengisi Auris Dextra & Sinistra.
+            McuStation::Audiometry => [],
             McuStation::Treadmill => [
                 ['key' => 'protocol', 'label' => 'Protokol', 'type' => 'select', 'options' => ['Bruce', 'Modified Bruce'], 'required' => false],
                 $number('duration', 'Durasi', 'menit'),
@@ -74,14 +98,14 @@ class UnitResultForms
                 $number('mets', 'METs', 'METs'),
             ],
             McuStation::Eye => [
-                ['key' => 'far_right', 'label' => 'Visus jauh kanan (tanpa koreksi)', 'type' => 'select', 'options' => self::SNELLEN, 'required' => true, 'group' => 'Visus jauh'],
-                ['key' => 'far_left', 'label' => 'Visus jauh kiri (tanpa koreksi)', 'type' => 'select', 'options' => self::SNELLEN, 'required' => true, 'group' => 'Visus jauh'],
-                ['key' => 'far_right_corrected', 'label' => 'Visus jauh kanan (dengan koreksi)', 'type' => 'select', 'options' => self::SNELLEN, 'required' => false, 'group' => 'Visus jauh'],
-                ['key' => 'far_left_corrected', 'label' => 'Visus jauh kiri (dengan koreksi)', 'type' => 'select', 'options' => self::SNELLEN, 'required' => false, 'group' => 'Visus jauh'],
-                ['key' => 'near', 'label' => 'Visus dekat', 'type' => 'select', 'options' => ['N5', 'N6', 'N8', 'N10', 'N12 atau lebih'], 'required' => true, 'group' => 'Visus dekat & warna'],
-                ['key' => 'color_vision', 'label' => 'Buta warna (Ishihara)', 'type' => 'select', 'options' => ['Normal', 'Buta warna parsial', 'Buta warna total'], 'required' => true, 'group' => 'Visus dekat & warna'],
-                ['key' => 'visual_field', 'label' => 'Lapang pandang', 'type' => 'select', 'options' => ['Normal', 'Menyempit'], 'required' => true, 'group' => 'Visus dekat & warna'],
-                ['key' => 'glasses', 'label' => 'Rekomendasi kacamata', 'type' => 'select', 'options' => ['Tidak perlu', 'Kacamata koreksi', 'Kacamata safety dengan koreksi'], 'required' => true, 'group' => 'Visus dekat & warna'],
+                // L3: klinik hanya memeriksa visus jauh (buta warna/Ishihara oleh dokter). Format sama dengan
+                // sub-bagian "Visus jauh" di form dokter: kacamata Tidak/Ya + nilai Snellen kanan & kiri.
+                // Tipe "choice" = tombol besar yang tinggal disentuh (dipakai dari HP).
+                ['key' => 'glasses', 'label' => 'Memakai kacamata', 'type' => 'choice', 'options' => ['Tidak', 'Ya'], 'required' => true, 'group' => 'Visus jauh'],
+                ['key' => 'far_right', 'label' => 'Mata kanan (tanpa kacamata)', 'type' => 'choice', 'options' => self::SNELLEN, 'required' => true, 'group' => 'Visus jauh'],
+                ['key' => 'far_left', 'label' => 'Mata kiri (tanpa kacamata)', 'type' => 'choice', 'options' => self::SNELLEN, 'required' => true, 'group' => 'Visus jauh'],
+                ['key' => 'far_right_corrected', 'label' => 'Mata kanan (dengan kacamata)', 'type' => 'choice', 'options' => self::SNELLEN, 'required' => false, 'group' => 'Visus jauh', 'showWhen' => ['glasses', 'Ya']],
+                ['key' => 'far_left_corrected', 'label' => 'Mata kiri (dengan kacamata)', 'type' => 'choice', 'options' => self::SNELLEN, 'required' => false, 'group' => 'Visus jauh', 'showWhen' => ['glasses', 'Ya']],
             ],
             default => [],
         };
@@ -113,19 +137,6 @@ class UnitResultForms
                 'RESTRICTIVE' => ['Restriktif', ResultFlag::Attention],
                 'OBSTRUCTIVE' => ['Obstruktif', ResultFlag::Attention],
                 'MIXED' => ['Campuran', ResultFlag::Attention],
-            ],
-            McuStation::Audiometry => [
-                'NORMAL' => ['Pendengaran normal', ResultFlag::Normal],
-                'NIHL' => ['Noise Induced Hearing Loss (NIHL)', ResultFlag::Attention],
-                'CONDUCTIVE' => ['Tuli konduktif', ResultFlag::Attention],
-                'SENSORINEURAL' => ['Tuli sensorineural', ResultFlag::Attention],
-                'MIXED' => ['Tuli campuran', ResultFlag::Attention],
-            ],
-            McuStation::Laboratory => [
-                'NORMAL' => ['Hasil valid, dalam batas normal', ResultFlag::Normal],
-                'ABNORMAL' => ['Hasil valid, ada nilai di luar rujukan', ResultFlag::Attention],
-                'CRITICAL' => ['Ada nilai kritis', ResultFlag::Critical],
-                'REPEAT' => ['Perlu pemeriksaan ulang', ResultFlag::Attention],
             ],
             McuStation::Radiology => [
                 'NORMAL' => ['Toraks normal', ResultFlag::Normal],
@@ -163,6 +174,7 @@ class UnitResultForms
                 'measurements.items.*.name' => ['required', 'string', 'max:120'],
                 'measurements.items.*.unit' => ['nullable', 'string', 'max:40'],
                 'measurements.items.*.reference' => ['nullable', 'string', 'max:60'],
+                'measurements.items.*.category' => ['nullable', 'string', 'max:80'],
                 'measurements.items.*.value' => ['required', 'string', 'max:60'],
                 'measurements.items.*.flag' => ['required', 'in:'.implode(',', array_keys(self::LAB_FLAGS))],
             ];
@@ -174,11 +186,70 @@ class UnitResultForms
             $rules["measurements.{$field['key']}"] = [
                 $field['required'] ? 'required' : 'nullable',
                 ...($field['type'] === 'number' ? ['numeric', 'min:-20', 'max:999'] : []),
-                ...($field['type'] === 'select' ? ['in:'.implode(',', $field['options'])] : []),
+                ...(in_array($field['type'], ['select', 'choice'], true) ? ['in:'.implode(',', $field['options'])] : []),
             ];
         }
 
         return $rules;
+    }
+
+    /**
+     * Kelompok item lab untuk form & laporan, urut seperti formulir lama klinik.
+     * Kata kunci dicocokkan ke nama item bila kategori backend kosong atau hanya "Laboratorium".
+     */
+    public const LAB_CATEGORIES = [
+        'Hematologi' => ['leukosit', 'neutrofil', 'lymfosit', 'limfosit', 'monosit', 'eosinofil', 'basofil', 'eritrosit', 'hemoglobin', 'hematokrit', 'mcv', 'mch', 'trombosit', 'rdw', 'led', 'esr', 'laju endap'],
+        'Kimia' => ['sgot', 'sgpt', 'ast', 'alt', 'alkali', 'gamma', 'ggt', 'glukosa', 'gula', 'kolesterol', 'ldl', 'hdl', 'trigliserida', 'ureum', 'bun', 'kreatinin', 'asam urat', 'gfr', 'bilirubin', 'albumin', 'protein total', 'hba1c'],
+        'Golongan Darah' => ['golongan darah', 'rhesus'],
+        'Imunoserologi' => ['hbsag', 'anti hbs', 'anti-hbs', 'hiv', 'vdrl', 'tpha', 'widal', 'hcv', 'malaria', 'tes kehamilan', 'hcg'],
+        'Urine' => ['urin', 'berat jenis', 'ph', 'reduksi', 'keton', 'nitrit', 'urobilin', 'sedimen', 'silinder', 'kristal', 'epitel', 'bakteri'],
+        'NAPZA' => ['napza', 'narkoba', 'amphetamin', 'amfetamin', 'metamfetamin', 'morfin', 'thc', 'marijuana', 'benzo', 'kokain', 'opiat', 'ekstasi', 'mdma'],
+    ];
+
+    /**
+     * Lengkapi kelompok item lab yang tersimpan tanpa kategori (hasil lama).
+     *
+     * @param  array<string, mixed>  $measurements
+     * @return array<string, mixed>
+     */
+    public static function withLabCategories(array $measurements): array
+    {
+        if (! isset($measurements['items']) || ! is_array($measurements['items'])) {
+            return $measurements;
+        }
+
+        $measurements['items'] = array_map(fn ($item) => is_array($item)
+            ? [...$item, 'category' => self::labCategory((string) ($item['name'] ?? ''), $item['category'] ?? null)]
+            : $item, $measurements['items']);
+
+        return $measurements;
+    }
+
+    /**
+     * Nama kelompok satu item lab: kategori backend bila spesifik, selain itu ditebak dari nama item.
+     */
+    public static function labCategory(string $name, ?string $category = null): string
+    {
+        $category = trim((string) $category);
+
+        if ($category !== '' && ! preg_match('/^(lab|laboratorium|penunjang)/i', $category)) {
+            return $category;
+        }
+
+        $lower = mb_strtolower($name);
+
+        // NAPZA & Urine dicek dulu: "Leukosit urin" termasuk Urine, bukan Hematologi.
+        $ordered = array_merge(array_intersect_key(self::LAB_CATEGORIES, array_flip(['NAPZA', 'Urine'])), self::LAB_CATEGORIES);
+
+        foreach ($ordered as $group => $keywords) {
+            foreach ($keywords as $keyword) {
+                if (preg_match('/(^|[^a-z])'.preg_quote($keyword, '/').'/', $lower)) {
+                    return $group;
+                }
+            }
+        }
+
+        return 'Lainnya';
     }
 
     /**
@@ -191,12 +262,20 @@ class UnitResultForms
     {
         if ($station === McuStation::Laboratory) {
             return ['items' => array_values(array_map(
-                fn (array $item) => array_intersect_key($item, array_flip(['name', 'unit', 'reference', 'value', 'flag'])),
+                fn (array $item) => array_intersect_key($item, array_flip(['name', 'unit', 'reference', 'category', 'value', 'flag'])),
                 $measurements['items'] ?? [],
             ))];
         }
 
-        $keys = array_column($this->fields($station), 'key');
+        $fields = $this->fields($station);
+        $keys = array_column($fields, 'key');
+
+        // Kolom bersyarat (mis. visus dengan kacamata) dibuang bila syaratnya tidak terpenuhi.
+        foreach ($fields as $field) {
+            if (isset($field['showWhen']) && ($measurements[$field['showWhen'][0]] ?? null) !== $field['showWhen'][1]) {
+                unset($measurements[$field['key']]);
+            }
+        }
 
         return array_filter(
             array_intersect_key($measurements, array_flip($keys)),
@@ -205,7 +284,7 @@ class UnitResultForms
     }
 
     /**
-     * Penanda hasil dari isian nakes: penanda akhir Visus, usulan awal untuk dokter Lab.
+     * Penanda hasil dari isian petugas unit yang tidak dibaca dokter (Visus, Laboratorium).
      *
      * @param  array<string, mixed>  $measurements
      */
@@ -238,13 +317,10 @@ class UnitResultForms
         return match ($station) {
             McuStation::Laboratory => $this->labSummary($measurements['items'] ?? []),
             McuStation::Eye => sprintf(
-                'Visus OD %s, OS %s; dekat %s; buta warna: %s; lapang pandang: %s; %s',
+                'Visus jauh OD %s, OS %s; %s',
                 $this->bestAcuity($measurements, 'right'),
                 $this->bestAcuity($measurements, 'left'),
-                $measurements['near'] ?? '-',
-                $measurements['color_vision'] ?? '-',
-                $measurements['visual_field'] ?? '-',
-                $measurements['glasses'] ?? '-',
+                ($measurements['glasses'] ?? null) === 'Ya' ? 'berkacamata' : 'tanpa kacamata',
             ),
             McuStation::Spirometry => implode(' · ', array_filter([
                 isset($measurements['fvc']) ? 'FVC '.$number($measurements['fvc']).' L' : null,
@@ -283,12 +359,33 @@ class UnitResultForms
             fn (string $eye) => array_search($this->bestAcuity($measurements, $eye), self::SNELLEN, true) > self::SNELLEN_LIMIT,
         );
 
-        $hasFinding = $isAcuityLow
-            || ! in_array($measurements['near'] ?? 'N5', ['N5', 'N6'], true)
-            || ($measurements['color_vision'] ?? 'Normal') !== 'Normal'
-            || ($measurements['visual_field'] ?? 'Normal') !== 'Normal';
+        return $isAcuityLow ? ResultFlag::Attention : ResultFlag::Normal;
+    }
 
-        return $hasFinding ? ResultFlag::Attention : ResultFlag::Normal;
+    /**
+     * Hasil stasiun Visus dalam bentuk jawaban form Pemeriksaan Fisik dokter (bagian Mata),
+     * agar isian visus otomatis masuk ke halaman pemeriksaan Poli MCU.
+     *
+     * @param  array<string, mixed>  $measurements
+     * @return array<string, array<string, string|null>> kunci item form, contoh "mata.visus_jauh"
+     */
+    public function visusAnswers(array $measurements): array
+    {
+        $isFarLow = collect(['right', 'left'])->contains(
+            fn (string $eye) => array_search($this->bestAcuity($measurements, $eye), self::SNELLEN, true) > self::SNELLEN_LIMIT,
+        );
+
+        return array_filter([
+            'mata.visus_jauh' => isset($measurements['far_right']) || isset($measurements['far_left']) ? [
+                'value' => $isFarLow ? 'Kelainan' : 'Normal',
+                'side' => null,
+                'note' => null,
+                'right' => $this->bestAcuity($measurements, 'right'),
+                'left' => $this->bestAcuity($measurements, 'left'),
+                // Format sama dengan form dokter: Tidak / Ya.
+                'glasses' => in_array($measurements['glasses'] ?? null, ['Tidak', 'Ya'], true) ? $measurements['glasses'] : null,
+            ] : null,
+        ]);
     }
 
     /**

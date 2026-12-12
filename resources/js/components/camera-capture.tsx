@@ -45,6 +45,7 @@ function cameraErrorMessage(error: unknown): string {
  * Ambil foto wajah langsung dari kamera perangkat (HP / laptop) lewat browser.
  * Alur: Buka kamera → Ambil foto → pratinjau → Ulangi / Gunakan foto.
  * Bila perangkat punya beberapa kamera, pengguna bisa memilih kamera yang dipakai.
+ * Kamera depan dipakai; layar dan foto yang tersimpan sama-sama tampil seperti cermin.
  */
 export default function CameraCapture({ photo, onSave, saving = false, error, className }: CameraCaptureProps) {
     const videoRef = useRef<HTMLVideoElement>(null);
@@ -149,7 +150,12 @@ export default function CameraCapture({ photo, onSave, saving = false, error, cl
         const canvas = document.createElement('canvas');
         canvas.width = PHOTO_WIDTH;
         canvas.height = Math.round((video.videoHeight / video.videoWidth) * PHOTO_WIDTH);
-        canvas.getContext('2d')?.drawImage(video, 0, 0, canvas.width, canvas.height);
+        const context = canvas.getContext('2d');
+
+        // Foto disimpan seperti tampilan cermin di layar (kamera depan), bukan terbalik.
+        context?.translate(canvas.width, 0);
+        context?.scale(-1, 1);
+        context?.drawImage(video, 0, 0, canvas.width, canvas.height);
         setPreview(canvas.toDataURL('image/jpeg', 0.82));
     }
 

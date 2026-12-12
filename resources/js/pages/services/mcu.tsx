@@ -19,10 +19,10 @@ export default function McuServices({ packages }: McuServicesProps) {
 
             <ServiceCatalog
                 title="Medical Check Up (MCU)"
-                description="Klinik Sagraha Husada menyediakan layanan pemeriksaan kesehatan untuk membantu mengevaluasi kondisi kesehatan individu maupun pekerja. Pemeriksaan dapat mencakup berbagai metode diagnostik, pemeriksaan laboratorium, dan pemeriksaan fisik sesuai kebutuhan."
+                description="Klinik Klinika Medika Utama menyediakan layanan pemeriksaan kesehatan untuk membantu mengevaluasi kondisi kesehatan individu maupun pekerja. Pemeriksaan dapat mencakup berbagai metode diagnostik, pemeriksaan laboratorium, dan pemeriksaan fisik sesuai kebutuhan."
                 categories={mcuServices}
                 listLabel="Cakupan Pemeriksaan"
-                footnote="Informasi layanan Medical Check Up Klinik Sagraha Husada. Jenis dan cakupan pemeriksaan dapat disesuaikan dengan paket MCU serta kebutuhan pemeriksaan."
+                footnote="Informasi layanan Medical Check Up Klinik Klinika Medika Utama. Jenis dan cakupan pemeriksaan dapat disesuaikan dengan paket MCU serta kebutuhan pemeriksaan."
             >
                 <McuPackageList packages={packages} />
             </ServiceCatalog>

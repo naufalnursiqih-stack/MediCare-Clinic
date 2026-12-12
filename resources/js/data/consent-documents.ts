@@ -19,11 +19,11 @@ export const consentDocuments: ConsentDocumentContent[] = [
         preamble:
             'Untuk memenuhi dan sesuai dengan peraturan perundang-undangan khususnya Kepmen 1827.K.30.MEM.2018, jika setiap pekerja wajib melakukan pemeriksaan kesehatan, maka dengan ini menyatakan hal-hal sebagai berikut:',
         clauses: [
-            'Bahwa semua informasi dan penjelasan yang saya berikan sehubungan dengan proses pemeriksaan kesehatan atau Medical Check Up (MCU) yang dipersyaratkan oleh Klinik Sagraha Husada Medika adalah benar adanya dan saya bersedia menerima segala konsekuensi yang diberikan oleh Klinik Sagraha Husada Medika apabila ternyata di kemudian hari penjelasan yang saya berikan tersebut tidak benar, baik sebagian maupun seluruhnya.',
-            'Menyetujui dan tidak keberatan apabila seluruh hasil dan informasi pemeriksaan kesehatan atau Medical Check Up, termasuk isi dari informasi rekam medis, yang dilakukan terhadap diri saya disampaikan oleh dokter pemeriksa kepada perwakilan yang berwenang di Klinik Sagraha Husada Medika dan perusahaan tempat saya (sedang/akan) bekerja untuk dipergunakan bagi keperluan dan kepentingan Keselamatan dan Kesehatan Kerja di Klinik Sagraha Husada Medika sepenuhnya.',
-            'Mengakui dan menerima bahwa MCU yang dipersyaratkan oleh Klinik Sagraha Husada Medika merupakan bagian tidak terpisahkan dari operasional di Klinik Sagraha Husada Medika, sehingga hasil dan kesimpulan akhir dari MCU sepenuhnya menjadi hak dan wewenang Klinik Sagraha Husada Medika.',
-            'Untuk selanjutnya dan seterusnya, menyetujui dan tidak keberatan apabila seluruh informasi rekam medis tentang keadaan kesehatan dan penyakit saya untuk diketahui oleh perwakilan yang berwenang di Klinik Sagraha Husada Medika dan perusahaan tempat saya (sedang/akan) bekerja untuk dipergunakan bagi keperluan dan kepentingan sumber daya manusia dan Keselamatan dan Kesehatan Kerja di Klinik Sagraha Husada Medika sepenuhnya.',
-            'Membebaskan Klinik Sagraha Husada Medika dan perusahaan tempat saya (sedang/akan) bekerja dan tidak akan pada waktu kapanpun sekarang maupun pada masa depan, mengajukan gugatan ataupun tuntutan baik perdata maupun pidana atau dalam bentuk apapun mengenai hal ini terhadap Klinik Sagraha Husada Medika dan perusahaan tempat saya (sedang/akan) bekerja termasuk para direksi, komisaris, manager, staff, dan para karyawan lainnya termasuk tetapi tidak terbatas pada pengadilan hubungan industrial, pengadilan negeri, pengadilan lainnya, atau dalam persidangan apapun atau lembaga apapun sehubungan dengan hal-hal tersebut di atas.',
+            'Bahwa semua informasi dan penjelasan yang saya berikan sehubungan dengan proses pemeriksaan kesehatan atau Medical Check Up (MCU) yang dipersyaratkan oleh Klinik Klinika Medika Utama adalah benar adanya dan saya bersedia menerima segala konsekuensi yang diberikan oleh Klinik Klinika Medika Utama apabila ternyata di kemudian hari penjelasan yang saya berikan tersebut tidak benar, baik sebagian maupun seluruhnya.',
+            'Menyetujui dan tidak keberatan apabila seluruh hasil dan informasi pemeriksaan kesehatan atau Medical Check Up, termasuk isi dari informasi rekam medis, yang dilakukan terhadap diri saya disampaikan oleh dokter pemeriksa kepada perwakilan yang berwenang di Klinik Klinika Medika Utama dan perusahaan tempat saya (sedang/akan) bekerja untuk dipergunakan bagi keperluan dan kepentingan Keselamatan dan Kesehatan Kerja di Klinik Klinika Medika Utama sepenuhnya.',
+            'Mengakui dan menerima bahwa MCU yang dipersyaratkan oleh Klinik Klinika Medika Utama merupakan bagian tidak terpisahkan dari operasional di Klinik Klinika Medika Utama, sehingga hasil dan kesimpulan akhir dari MCU sepenuhnya menjadi hak dan wewenang Klinik Klinika Medika Utama.',
+            'Untuk selanjutnya dan seterusnya, menyetujui dan tidak keberatan apabila seluruh informasi rekam medis tentang keadaan kesehatan dan penyakit saya untuk diketahui oleh perwakilan yang berwenang di Klinik Klinika Medika Utama dan perusahaan tempat saya (sedang/akan) bekerja untuk dipergunakan bagi keperluan dan kepentingan sumber daya manusia dan Keselamatan dan Kesehatan Kerja di Klinik Klinika Medika Utama sepenuhnya.',
+            'Membebaskan Klinik Klinika Medika Utama dan perusahaan tempat saya (sedang/akan) bekerja dan tidak akan pada waktu kapanpun sekarang maupun pada masa depan, mengajukan gugatan ataupun tuntutan baik perdata maupun pidana atau dalam bentuk apapun mengenai hal ini terhadap Klinik Klinika Medika Utama dan perusahaan tempat saya (sedang/akan) bekerja termasuk para direksi, komisaris, manager, staff, dan para karyawan lainnya termasuk tetapi tidak terbatas pada pengadilan hubungan industrial, pengadilan negeri, pengadilan lainnya, atau dalam persidangan apapun atau lembaga apapun sehubungan dengan hal-hal tersebut di atas.',
         ],
         numbered: true,
         closing:
@@ -57,7 +57,7 @@ export const consentDocuments: ConsentDocumentContent[] = [
         summary: 'Pernyataan persetujuan pemeriksaan Narkoba dan penyampaian hasil pemeriksaan.',
         intro: 'Silakan baca seluruh pernyataan berikut sebelum menentukan pilihan persetujuan.',
         clauses: [
-            'Saya setuju untuk menjalani pemeriksaan kesehatan, baik secara fisik maupun laboratorium, termasuk pemeriksaan Narkoba oleh Klinik Sagraha Husada Medika.',
+            'Saya setuju untuk menjalani pemeriksaan kesehatan, baik secara fisik maupun laboratorium, termasuk pemeriksaan Narkoba oleh Klinik Klinika Medika Utama.',
             'Saya setuju bahwa hasil pemeriksaan Narkoba dapat disampaikan kepada pihak yang berkepentingan sesuai dengan tujuan pemeriksaan dan kebutuhan saya.',
         ],
         numbered: true,
@@ -71,9 +71,9 @@ export const consentDocuments: ConsentDocumentContent[] = [
         shortTitle: 'Persetujuan Umum (General Consent)',
         summary: 'Persetujuan pemeriksaan dan pengobatan oleh dokter Poli Umum, serta kerahasiaan rekam medis.',
         intro: 'Silakan baca seluruh pernyataan berikut sebelum menentukan pilihan persetujuan.',
-        preamble: 'Sehubungan dengan kunjungan saya ke Poli Umum Klinik Sagraha Husada Medika, dengan ini saya menyatakan hal-hal sebagai berikut:',
+        preamble: 'Sehubungan dengan kunjungan saya ke Poli Umum Klinik Klinika Medika Utama, dengan ini saya menyatakan hal-hal sebagai berikut:',
         clauses: [
-            'Saya setuju untuk menjalani pemeriksaan kesehatan, termasuk anamnesis, pengukuran tanda vital, dan pemeriksaan fisik oleh dokter dan tenaga kesehatan Klinik Sagraha Husada Medika.',
+            'Saya setuju untuk menjalani pemeriksaan kesehatan, termasuk anamnesis, pengukuran tanda vital, dan pemeriksaan fisik oleh dokter dan tenaga kesehatan Klinik Klinika Medika Utama.',
             'Saya setuju untuk menerima tindakan medis sederhana dan pengobatan yang diperlukan sesuai hasil pemeriksaan. Untuk tindakan yang berisiko, dokter akan menjelaskan dan meminta persetujuan tersendiri.',
             'Saya memahami bahwa informasi kesehatan saya dicatat dalam rekam medis dan dijaga kerahasiaannya, serta hanya dibuka kepada pihak lain dengan persetujuan saya atau sesuai ketentuan peraturan perundang-undangan.',
             'Saya bersedia memberikan informasi yang benar mengenai keluhan, riwayat penyakit, dan riwayat alergi saya, serta membayar biaya konsultasi dan pengobatan sesuai tarif yang berlaku.',

@@ -26,6 +26,7 @@ use Illuminate\Support\Carbon;
  * @property array<int, string>|null $exposures
  * @property string|null $ppe_usage
  * @property string|null $work_accident
+ * @property array{date?: string|null, place?: string|null, type?: string|null, body_part?: string|null, outcome?: string|null, days_off?: int|null, description?: string|null}|null $work_accident_details
  * @property string|null $smoking
  * @property string|null $alcohol
  * @property array<int, string>|null $medical_history
@@ -41,10 +42,19 @@ use Illuminate\Support\Carbon;
  */
 class McuExamination extends Model
 {
+    /** Pilihan jenis kecelakaan kerja pada anamnesa okupasi. */
+    public const ACCIDENT_TYPES = [
+        'Terjatuh / terpeleset', 'Terjepit', 'Tertimpa / terbentur benda', 'Terpotong / tersayat', 'Tertusuk',
+        'Tersengat listrik', 'Luka bakar', 'Kecelakaan kendaraan', 'Paparan bahan kimia', 'Lainnya',
+    ];
+
+    /** Akibat kecelakaan kerja. */
+    public const ACCIDENT_OUTCOMES = ['Sembuh total', 'Sembuh dengan gejala sisa', 'Cacat sebagian', 'Cacat tetap'];
+
     protected $fillable = [
         'height_cm', 'weight_kg', 'waist_cm', 'systolic', 'diastolic', 'pulse', 'respiration', 'temperature',
-        'measured_by', 'measured_at',
-        'exposures', 'ppe_usage', 'work_accident', 'smoking', 'alcohol', 'medical_history', 'complaint', 'anamnesis',
+        'measured_by', 'measured_at', 'fo_systolic', 'fo_diastolic', 'bp_rechecked_by',
+        'exposures', 'ppe_usage', 'work_accident', 'work_accident_details', 'smoking', 'alcohol', 'medical_history', 'complaint', 'anamnesis',
         'physical_findings', 'physical_exam', 'odontogram', 'other_notes', 'control_date', 'examined_by', 'examined_at',
     ];
 
@@ -53,6 +63,7 @@ class McuExamination extends Model
         return [
             'measured_at' => 'datetime',
             'exposures' => 'array',
+            'work_accident_details' => 'array',
             'medical_history' => 'array',
             'anamnesis' => 'array',
             'physical_findings' => 'array',

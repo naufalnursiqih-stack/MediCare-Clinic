@@ -5,7 +5,10 @@ namespace App\Http\Controllers\Cms;
 use App\Enums\StaffRole;
 use App\Enums\VisitPurpose;
 use App\Enums\VisitStatus;
+use App\Models\ArchivedCompany;
+use App\Models\ArchivedMcuPackage;
 use App\Models\PatientVisit;
+use App\Models\TrashedPatient;
 use App\Services\Clinic\PatientBoard;
 use App\Services\Meidac\MeidacApiException;
 use App\Support\ApiSession;
@@ -115,11 +118,17 @@ class DashboardController extends CmsController
             'account' => $account,
             'health' => $data('health'),
             'stats' => [
-                'patients' => $total('patients'),
-                'companies' => $total('companies'),
-                'mcuPackages' => $total('mcuPackages'),
+                // Data yang dihapus di aplikasi ini masih tercatat di backend: dikurangkan agar sama dengan daftar.
+                'patients' => self::minus($total('patients'), TrashedPatient::query()->count()),
+                'companies' => self::minus($total('companies'), ArchivedCompany::query()->count()),
+                'mcuPackages' => self::minus($total('mcuPackages'), ArchivedMcuPackage::query()->count()),
                 'examinations' => $total('examinations'),
             ],
         ];
+    }
+
+    private static function minus(?int $total, int $hidden): ?int
+    {
+        return $total === null ? null : max(0, $total - $hidden);
     }
 }

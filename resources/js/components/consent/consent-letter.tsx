@@ -37,8 +37,8 @@ export default function ConsentLetter({
                 {/* Kop surat */}
                 <header className="flex justify-end">
                     <img
-                        src="/images/logo-klinik-sagraha.png"
-                        alt="Logo Klinik Sagraha Husada"
+                        src="/images/logo-klinika-medika-utama.png"
+                        alt="Logo Klinik Klinika Medika Utama"
                         className="h-auto w-[190px] max-w-[20%] object-contain object-right-top"
                     />
                 </header>
@@ -101,7 +101,7 @@ export default function ConsentLetter({
 
                 <footer className="mt-12 border-t border-slate-200 pt-3">
                     <p className="text-center text-[10px] leading-5 text-slate-400">
-                        Dokumen persetujuan pasien Klinik Sagraha Husada. Dokumen ini merupakan bagian dari catatan
+                        Dokumen persetujuan pasien Klinik Klinika Medika Utama. Dokumen ini merupakan bagian dari catatan
                         pelayanan kesehatan.
                     </p>
                 </footer>

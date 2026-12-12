@@ -1,5 +1,5 @@
 import { Link, router } from '@inertiajs/react';
-import { Plus, Printer, Ruler, Search } from 'lucide-react';
+import { BellRing, Plus, Printer, Ruler, Search } from 'lucide-react';
 import { useMemo, useState } from 'react';
 
 import { EmptyState, FitBadge, ProgressBar, QueueNumber, Segmented, StationChips, VisitStatusBadge } from '@/components/cms/clinic-ui';
@@ -200,7 +200,6 @@ function ServiceInfo({ visit }: { visit: Visit }) {
                     <p className="text-xs text-slate-500">
                         MCU {visit.mcuTypeLabel}
                         {visit.includesTreadmill && ` · + Treadmill${visit.treadmillPrice ? ` (${formatCurrency(visit.treadmillPrice)})` : ''}`}
-                        {visit.includesVisus && ` · + Visus${visit.visusPrice ? ` (${formatCurrency(visit.visusPrice)})` : ''}`}
                     </p>
                 </>
             ) : (
@@ -254,6 +253,34 @@ function StatusInfo({ visit }: { visit: Visit }) {
 }
 
 function RowActions({ visit }: { visit: Visit }) {
+    if (visit.intakePending) {
+        // Didaftarkan tanpa tanda vital: panggil ke meja tanda vital, ukur, lalu tanda tangan persetujuan.
+        return (
+            <div className="flex justify-end gap-1">
+                <button
+                    type="button"
+                    onClick={() => router.post(`/cms/front-office/antrian/${visit.id}/panggil-vital`, {}, { preserveScroll: true })}
+                    title="Panggil ke meja tanda vital (tampil di HP pasien & layar antrean)"
+                    className="inline-flex items-center gap-1 rounded-lg bg-violet-50 px-2 py-2 text-xs font-semibold text-violet-700 hover:bg-violet-100"
+                >
+                    <BellRing size={16} />
+                    {visit.vitalsCalledAt ? 'Panggil lagi' : 'Panggil'}
+                </button>
+                <Link
+                    href={`/cms/front-office/antrian/${visit.id}/antropometri`}
+                    title={visit.consentSigned ? 'Ukur tanda vital' : 'Ukur tanda vital, lalu tanda tangan persetujuan'}
+                    className="inline-flex items-center gap-1 rounded-lg bg-amber-50 p-2 text-xs font-semibold text-amber-700 hover:bg-amber-100"
+                >
+                    <Ruler size={16} />
+                    {visit.consentSigned ? 'Ukur vital' : 'Vital & consent'}
+                </Link>
+                <Link href={`/cms/kunjungan/${visit.id}/slip`} title="Cetak struk antrean" className="rounded-lg p-2 text-slate-400 hover:bg-slate-50 hover:text-primary">
+                    <Printer size={16} />
+                </Link>
+            </div>
+        );
+    }
+
     return (
         <>
             <div className="flex justify-end gap-1">

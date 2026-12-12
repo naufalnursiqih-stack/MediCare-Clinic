@@ -1,5 +1,5 @@
 import { Head, Link, useForm, usePage } from '@inertiajs/react';
-import { ArrowLeft, Eye, EyeOff, LoaderCircle, LockKeyhole, Mail } from 'lucide-react';
+import { ArrowLeft, Eye, EyeOff, IdCard, LoaderCircle, LockKeyhole } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 
 const fieldWrapperClass =
@@ -10,17 +10,17 @@ const fieldInputClass =
 
 export default function Login() {
     const { flash } = usePage();
-    const form = useForm({ email: '', password: '' });
+    const form = useForm({ identifier: '', password: '' });
     const [isPasswordVisible, setIsPasswordVisible] = useState(false);
 
-    /** POST /login → backend `POST /api/v1/auth/patient/login`. */
+    /** POST /login: NIK / No. HP dicocokkan ke email akun, lalu backend `POST /api/v1/auth/patient/login`. */
     function handleSubmit(event: FormEvent<HTMLFormElement>) {
         event.preventDefault();
         form.post('/login', { onFinish: () => form.reset('password') });
     }
 
     // Pesan dari server: gagal login (flash error) atau error validasi field.
-    const message = flash.error ?? form.errors.email ?? form.errors.password;
+    const message = flash.error ?? form.errors.identifier ?? form.errors.password;
 
     const PasswordIcon = isPasswordVisible ? EyeOff : Eye;
 
@@ -47,7 +47,7 @@ export default function Login() {
 
                         <p className="mt-7 max-w-[390px] text-[15px] leading-8 text-blue-100">
                             Masuk ke akun Anda untuk mengakses layanan administrasi dan informasi pendaftaran pasien
-                            Klinik Sagraha Husada.
+                            Klinik Klinika Medika Utama.
                         </p>
 
                         <div className="mt-10 h-1 w-16 rounded-full bg-[#35C2B5]" />
@@ -63,25 +63,26 @@ export default function Login() {
                             <p className="text-xs font-bold tracking-[0.2em] text-[#27AAA9]">PATIENT ACCOUNT</p>
                             <h2 className="mt-3 text-3xl font-bold tracking-tight text-[#173F73]">Masuk ke Akun</h2>
                             <p className="mt-3 text-sm leading-7 text-[#687F9F]">
-                                Silakan masukkan email dan password yang telah Anda daftarkan.
+                                Masuk dengan NIK atau No. HP dan password yang telah Anda daftarkan.
                             </p>
                         </div>
 
                         <form onSubmit={handleSubmit} className="space-y-6">
                             <div>
-                                <label htmlFor="email" className="mb-2 block text-sm font-semibold text-[#34445F]">
-                                    Email
+                                <label htmlFor="identifier" className="mb-2 block text-sm font-semibold text-[#34445F]">
+                                    NIK atau No. HP
                                 </label>
                                 <div className={fieldWrapperClass}>
-                                    <Mail className="h-5 w-5 shrink-0 text-muted-icon" />
+                                    <IdCard className="h-5 w-5 shrink-0 text-muted-icon" />
                                     <input
-                                        id="email"
-                                        type="email"
-                                        autoComplete="email"
+                                        id="identifier"
+                                        type="text"
+                                        inputMode="numeric"
+                                        autoComplete="username"
                                         required
-                                        value={form.data.email}
-                                        onChange={(event) => form.setData('email', event.target.value)}
-                                        placeholder="nama@email.com"
+                                        value={form.data.identifier}
+                                        onChange={(event) => form.setData('identifier', event.target.value)}
+                                        placeholder="16 angka NIK atau 08xxxxxxxxxx"
                                         className={fieldInputClass}
                                     />
                                 </div>

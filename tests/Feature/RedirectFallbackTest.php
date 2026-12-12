@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\PatientLoginIdentity;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Session\TokenMismatchException;
 use Illuminate\Support\Facades\Http;
@@ -57,7 +58,9 @@ class RedirectFallbackTest extends TestCase
 
         $this->get('/cms/patients')->assertRedirect('/cms/login');
 
-        $this->post('/login', $this->credentials())->assertRedirect('/tujuan');
+        PatientLoginIdentity::remember('andi@example.test', '7324011505900003', '081234567890', 7);
+
+        $this->post('/login', ['identifier' => '7324011505900003', 'password' => 'secret123'])->assertRedirect('/tujuan');
     }
 
     public function test_form_submitted_after_session_expired_is_not_reopened_after_login(): void

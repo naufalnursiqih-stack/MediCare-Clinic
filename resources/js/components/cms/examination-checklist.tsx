@@ -17,7 +17,7 @@ type ExaminationChecklistProps = {
     visus?: { checked: boolean; onChange?: (checked: boolean) => void };
 };
 
-const VISUS_LABEL = 'Visus & Buta Warna';
+const VISUS_LABEL = 'Visus';
 const VISUS_KEYWORDS = 'visus buta warna mata ishihara';
 
 /** Backend sudah punya item visus di checklist? Bila ya, item Visus CMS tidak perlu ditampilkan. */

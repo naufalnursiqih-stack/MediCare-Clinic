@@ -1,5 +1,5 @@
-import { Link, useForm } from '@inertiajs/react';
-import { ArrowLeft, CheckCircle2, LoaderCircle } from 'lucide-react';
+import { Link, router, useForm } from '@inertiajs/react';
+import { ArrowLeft, CheckCircle2, LoaderCircle, PlayCircle } from 'lucide-react';
 import type { FormEvent } from 'react';
 
 import { AnthropometrySummary } from '@/components/cms/anthropometry';
@@ -68,6 +68,8 @@ const sections: { title: string; fields: FieldConfig[] }[] = [
 export default function Consultation({ visit, photo, measurements, measuredBy, consultation, examinedBy, history }: ConsultationProps) {
     const form = useForm<ConsultationData>(consultation);
     const isDone = visit.status === 'DONE';
+    // Membuka halaman tidak mengubah status: pemeriksaan dimulai lewat tombol.
+    const isWaiting = visit.status === 'WAITING';
 
     function handleSubmit(event: FormEvent<HTMLFormElement>) {
         event.preventDefault();
@@ -85,6 +87,17 @@ export default function Consultation({ visit, photo, measurements, measuredBy, c
                 </Link>
             }
         >
+            {isWaiting && (
+                <div className="mb-4 flex flex-col gap-3 rounded-xl border border-primary/30 bg-primary-soft px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+                    <p className="text-sm text-navy">
+                        Pasien belum dipanggil. Tekan <b>Mulai periksa</b> saat pasien sudah di ruang dokter.
+                    </p>
+                    <button type="button" onClick={() => router.post(`/cms/poli-umum/pemeriksaan/${visit.id}/mulai`, {}, { preserveScroll: true })} className={cn(buttonClass.primary, 'shrink-0')}>
+                        <PlayCircle size={16} />
+                        Mulai periksa
+                    </button>
+                </div>
+            )}
             <div className="grid grid-cols-1 gap-4 sm:gap-6 xl:grid-cols-[300px_minmax(0,1fr)]">
                 <aside className="space-y-6 xl:sticky xl:top-6 xl:self-start">
                     <Panel>
@@ -183,7 +196,7 @@ export default function Consultation({ visit, photo, measurements, measuredBy, c
                         </Panel>
                     ))}
 
-                    <button type="submit" disabled={form.processing} className={cn(buttonClass.primary, 'w-full py-3')}>
+                    <button type="submit" disabled={form.processing || isWaiting} className={cn(buttonClass.primary, 'w-full py-3')}>
                         {form.processing ? <LoaderCircle size={17} className="animate-spin" /> : <CheckCircle2 size={17} />}
                         {isDone ? 'Perbarui pemeriksaan' : 'Simpan & selesai'}
                     </button>

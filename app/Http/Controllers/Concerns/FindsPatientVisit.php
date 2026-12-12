@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Concerns;
 use App\Models\PatientVisit;
 use App\Services\Meidac\CurrentPatient;
 use Illuminate\Http\Exceptions\HttpResponseException;
+use Illuminate\Support\Str;
 use Inertia\Inertia;
 
 trait FindsPatientVisit
@@ -17,7 +18,8 @@ trait FindsPatientVisit
      */
     protected function findVisit(?string $visitId, CurrentPatient $patient): PatientVisit
     {
-        $visit = $visitId ? PatientVisit::find($visitId) : null;
+        // ID yang bukan UUID (mis. link terpotong) diperlakukan sama dengan kunjungan yang tidak ada.
+        $visit = $visitId && Str::isUuid($visitId) ? PatientVisit::find($visitId) : null;
 
         if ($visit === null) {
             Inertia::flash('error', 'Kunjungan tidak ditemukan. Silakan lanjutkan dari halaman kunjungan.');

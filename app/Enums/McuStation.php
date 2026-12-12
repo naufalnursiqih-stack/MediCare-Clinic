@@ -21,7 +21,7 @@ enum McuStation: string
     {
         return match ($this) {
             self::Physical => 'Pemeriksaan Fisik',
-            self::Eye => 'Visus & Buta Warna',
+            self::Eye => 'Visus',
             self::Laboratory => 'Laboratorium',
             self::Radiology => 'Rontgen Toraks',
             self::Spirometry => 'Spirometri',
@@ -73,19 +73,20 @@ enum McuStation: string
     }
 
     /**
-     * Hasil nakes dibaca / divalidasi dokter unit (akun DOCTOR ber-unitCode). Visus cukup diisi nakes.
+     * Hasil nakes dibaca dokter unit (akun DOCTOR ber-unitCode). Visus dan Laboratorium
+     * cukup diisi petugas unit (Laboratorium: analis, satu role).
      */
     public function isReadByDoctor(): bool
     {
-        return in_array($this, [self::Laboratory, self::Ecg, self::Treadmill, self::Spirometry, self::Audiometry, self::Radiology], true);
+        return in_array($this, [self::Ecg, self::Treadmill, self::Spirometry, self::Audiometry, self::Radiology], true);
     }
 
     /**
-     * Nakes wajib mengunggah foto/PDF hasil alat sebelum dikirim ke dokter. Lab cukup isian nilai (lampiran opsional).
+     * Nakes wajib mengunggah foto/PDF hasil alat sebelum dikirim ke dokter pembaca.
      */
     public function requiresAttachment(): bool
     {
-        return $this->isReadByDoctor() && $this !== self::Laboratory;
+        return $this->isReadByDoctor();
     }
 
     /**

@@ -21,6 +21,18 @@ class MeidacApi
 {
     private const CACHE_VERSION_KEY = 'meidac:cache-version';
 
+    /**
+     * Hanya data master yang sama untuk semua pengguna yang boleh di-cache
+     * (perusahaan, paket MCU, item pemeriksaan). Data lain selalu diambil langsung.
+     */
+    private const CACHEABLE_PATHS = [
+        '#^public/(companies|mcu-packages)$#',
+        '#^companies$#',
+        '#^companies/\d+/mcu-packages$#',
+        '#^mcu-packages(/\d+)?$#',
+        '#^examinations(/grouped)?$#',
+    ];
+
     private ?string $token = null;
 
     public function __construct(
@@ -143,6 +155,10 @@ class MeidacApi
      */
     public function cachedGet(string $path, array $query = [], int $seconds = 300): ApiResponse
     {
+        if (! self::isCacheable($path)) {
+            return $this->get($path, $query);
+        }
+
         $version = Cache::get(self::CACHE_VERSION_KEY, 1);
         $key = 'meidac:'.$version.':'.md5($path.'|'.json_encode($query));
 
@@ -153,6 +169,19 @@ class MeidacApi
         });
 
         return new ApiResponse($cached['message'], $cached['data'], $cached['meta']);
+    }
+
+    public static function isCacheable(string $path): bool
+    {
+        $path = trim($path, '/');
+
+        foreach (self::CACHEABLE_PATHS as $pattern) {
+            if (preg_match($pattern, $path)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

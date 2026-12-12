@@ -113,7 +113,7 @@ export default function CmsLayout({ title, description, actions, children }: Cms
                         )}
                     </button>
 
-                    <p className="hidden text-sm font-semibold text-navy lg:block">CMS Klinik Sagraha Husada</p>
+                    <p className="hidden text-sm font-semibold text-navy lg:block">CMS Klinik Klinika Medika Utama</p>
 
                     <div className="flex items-center gap-3">
                         <div className="min-w-0 text-right">

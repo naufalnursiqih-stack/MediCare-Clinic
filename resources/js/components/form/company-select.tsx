@@ -65,7 +65,7 @@ export default function CompanySelect({
                         className={inputClass(otherError)}
                     />
                     <p className="text-xs leading-5 text-slate-500">
-                        Pilih ini jika perusahaan belum memiliki kerja sama (MOU) dengan Klinik Sagraha Husada.
+                        Pilih ini jika perusahaan belum memiliki kerja sama (MOU) dengan Klinik Klinika Medika Utama.
                     </p>
                 </div>
             )}

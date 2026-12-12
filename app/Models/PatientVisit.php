@@ -7,6 +7,7 @@ use App\Enums\PaymentMethod;
 use App\Enums\StationStatus;
 use App\Enums\VisitPurpose;
 use App\Enums\VisitStatus;
+use App\Support\DocumentCounter;
 use Database\Factories\PatientVisitFactory;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
@@ -16,7 +17,6 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Support\Carbon;
-use Illuminate\Support\Facades\DB;
 
 /**
  * Kunjungan pasien. Dibuat dari portal pasien, pendaftaran Front Office, atau check-in rombongan.
@@ -58,6 +58,9 @@ use Illuminate\Support\Facades\DB;
  * @property string|null $queue_number
  * @property string|null $signature
  * @property Carbon|null $consented_at
+ * @property Carbon|null $arrived_at pasien tiba di klinik (QR kedatangan / ditandai FO)
+ * @property bool $intake_pending nomor antrean sudah keluar, tanda vital & persetujuan menunggu dipanggil
+ * @property Carbon|null $vitals_called_at dipanggil ke meja tanda vital
  * @property Carbon|null $registered_at
  * @property Carbon|null $finished_at
  */
@@ -98,6 +101,10 @@ class PatientVisit extends Model
         'includes_visus',
         'visus_price',
         'consultation_fee',
+        'examinations',
+        'examination_changes',
+        'original_package_price',
+        'price_change_reason',
         'is_self_pay',
         'receipt_number',
         'payment_method',
@@ -109,6 +116,11 @@ class PatientVisit extends Model
         'visit_date',
         'signature',
         'consented_at',
+        'arrived_at',
+        'intake_pending',
+        'vitals_called_at',
+        'review_requested_at',
+        'review_reason',
         'registered_at',
         'finished_at',
     ];
@@ -127,6 +139,9 @@ class PatientVisit extends Model
             'includes_visus' => 'boolean',
             'visus_price' => 'decimal:2',
             'consultation_fee' => 'decimal:2',
+            'examinations' => 'array',
+            'examination_changes' => 'array',
+            'original_package_price' => 'decimal:2',
             'is_self_pay' => 'boolean',
             'payment_method' => PaymentMethod::class,
             'paid_at' => 'datetime',
@@ -136,6 +151,10 @@ class PatientVisit extends Model
             'birth_date' => 'date:Y-m-d',
             'visit_date' => 'date:Y-m-d',
             'consented_at' => 'datetime',
+            'review_requested_at' => 'datetime',
+            'arrived_at' => 'datetime',
+            'intake_pending' => 'boolean',
+            'vitals_called_at' => 'datetime',
             'registered_at' => 'datetime',
             'finished_at' => 'datetime',
         ];
@@ -150,6 +169,14 @@ class PatientVisit extends Model
     }
 
     /**
+     * @return HasMany<VisitConsentLog, $this>
+     */
+    public function consentLogs(): HasMany
+    {
+        return $this->hasMany(VisitConsentLog::class)->latest('id');
+    }
+
+    /**
      * @return HasMany<VisitStation, $this>
      */
     public function stations(): HasMany
@@ -158,13 +185,18 @@ class PatientVisit extends Model
     }
 
     /**
-     * Stasiun tempat pasien sedang diperiksa (selain $exceptStationId). Pasien yang sedang diperiksa
-     * di satu stasiun tidak boleh dipanggil stasiun lain.
+     * Stasiun tempat pasien sedang diperiksa atau sedang dipanggil (selain $exceptStationId).
+     * Satu pasien tidak bisa dipanggil dua unit sekaligus.
      */
     public function busyStation(?int $exceptStationId = null): ?VisitStation
     {
+        // "Dipanggil" ikut dihitung selama masa cadangan panggilan belum habis.
         return $this->stations()
-            ->where('status', StationStatus::InProgress)
+            ->where(fn (Builder $query) => $query
+                ->where('status', StationStatus::InProgress)
+                ->orWhere(fn (Builder $called) => $called
+                    ->where('status', StationStatus::Called)
+                    ->where('called_at', '>=', now()->subMinutes((int) config('clinic.call_reserve_minutes')))))
             ->when($exceptStationId !== null, fn (Builder $query) => $query->whereKeyNot($exceptStationId))
             ->first();
     }
@@ -183,6 +215,24 @@ class PatientVisit extends Model
     public function fitToWork(): HasOne
     {
         return $this->hasOne(FitToWorkResult::class);
+    }
+
+    /**
+     * Sertifikat lama yang sudah diganti revisi (status DICABUT), terbaru di atas.
+     *
+     * @return HasMany<CertificateHistory, $this>
+     */
+    public function certificateHistories(): HasMany
+    {
+        return $this->hasMany(CertificateHistory::class)->latest('revoked_at');
+    }
+
+    /**
+     * @return HasMany<StationRevision, $this>
+     */
+    public function stationRevisions(): HasMany
+    {
+        return $this->hasMany(StationRevision::class)->latest('id');
     }
 
     /**
@@ -295,15 +345,17 @@ class PatientVisit extends Model
     }
 
     /**
-     * Nomor kwitansi berikutnya, contoh: KWT/KMU/2026/12/001.
+     * Nomor kwitansi berikutnya, contoh: KW/KMU/2026/12/0001. Urutan berlanjut sepanjang tahun (reset tahunan).
      */
     public static function nextReceiptNumber(): string
     {
-        $prefix = 'KWT/KMU/'.now()->format('Y/m').'/';
-        $last = self::query()->where('receipt_number', 'like', $prefix.'%')->max('receipt_number');
-        $sequence = $last ? ((int) substr((string) $last, strlen($prefix))) + 1 : 1;
+        $yearPrefix = 'KW/KMU/'.now()->format('Y').'/';
+        $sequence = DocumentCounter::next(
+            'receipt:'.now()->format('Y'),
+            fn () => DocumentCounter::maxSequence(self::query()->where('receipt_number', 'like', $yearPrefix.'%')->pluck('receipt_number'), $yearPrefix),
+        );
 
-        return $prefix.str_pad((string) $sequence, 3, '0', STR_PAD_LEFT);
+        return $yearPrefix.now()->format('m').'/'.str_pad((string) $sequence, 4, '0', STR_PAD_LEFT);
     }
 
     public function isOwnedBy(int $patientId): bool
@@ -317,12 +369,12 @@ class PatientVisit extends Model
     }
 
     /**
-     * Persetujuan portal hanya diminta selama kunjungan masih menunggu persetujuan.
-     * Kunjungan walk-in dari Front Office sudah berjalan, jadi tidak perlu persetujuan portal.
+     * Persetujuan portal diminta selama kunjungan menunggu persetujuan (termasuk setelah dikembalikan FO).
+     * Pasien yang didaftarkan langsung di FO menandatangani di layar FO.
      */
     public function needsConsent(): bool
     {
-        return $this->status === VisitStatus::WaitingConsent && ! $this->hasConsented();
+        return $this->status === VisitStatus::WaitingConsent;
     }
 
     public function isMcu(): bool
@@ -358,36 +410,33 @@ class PatientVisit extends Model
             return $this->status === VisitStatus::Done ? 100 : 0;
         }
 
-        return (int) round($stations->where('status', StationStatus::Done)->count() / $stations->count() * 100);
+        return (int) round($stations->filter(fn (VisitStation $station) => $station->status->isFinished())->count() / $stations->count() * 100);
+    }
+
+    /**
+     * Pemeriksaan yang tidak dilakukan hari ini dan masih menunggu hasil susulan/rujukan.
+     * Selama ada, resume & sertifikat berstatus DRAF.
+     *
+     * @return array<int, array{station: string, reason: ?string, plan: string}>
+     */
+    public function pendingFollowUps(): array
+    {
+        return $this->stations
+            ->filter(fn (VisitStation $station) => $station->status === StationStatus::NotPerformed
+                && in_array($station->follow_up_plan, ['SUSULAN', 'RUJUKAN'], true))
+            ->map(fn (VisitStation $station) => [
+                'station' => $station->station->label(),
+                'reason' => $station->not_performed_reason,
+                'plan' => $station->follow_up_plan,
+            ])
+            ->values()
+            ->all();
     }
 
     public function allStationsDone(): bool
     {
         return $this->stations->isNotEmpty()
-            && $this->stations->every(fn (VisitStation $station) => $station->status === StationStatus::Done);
-    }
-
-    /**
-     * Simpan keputusan persetujuan + tanda tangan dari portal, lalu ambil nomor antrean.
-     *
-     * @param  array<string, string>  $decisions  contoh: ['mcu' => 'AGREE', 'hiv' => 'DISAGREE']
-     */
-    public function recordConsents(array $decisions, string $signature): void
-    {
-        DB::transaction(function () use ($decisions, $signature) {
-            foreach ($decisions as $document => $decision) {
-                $this->consents()->updateOrCreate(
-                    ['document' => $document],
-                    ['decision' => $decision, 'decided_at' => now()],
-                );
-            }
-
-            $this->signature = $signature;
-            $this->consented_at = now();
-            $this->status = VisitStatus::WaitingRegistration;
-            $this->assignQueueNumber();
-            $this->save();
-        });
+            && $this->stations->every(fn (VisitStation $station) => $station->status->isFinished());
     }
 
     /**
@@ -397,20 +446,35 @@ class PatientVisit extends Model
      * Baris dikunci lalu nilai terbesar dihitung di PHP, karena PostgreSQL menolak
      * `SELECT MAX(...) FOR UPDATE` (FOR UPDATE tidak boleh dipakai bersama fungsi agregat).
      */
+    /**
+     * Tanda vital dan persetujuan sudah lengkap: pasien boleh dipanggil stasiun pemeriksaan.
+     */
+    public function refreshIntake(): void
+    {
+        if (! $this->intake_pending) {
+            return;
+        }
+
+        $this->load('examination');
+
+        if ($this->consented_at !== null && $this->examination?->hasMeasurements()) {
+            $this->forceFill(['intake_pending' => false, 'vitals_called_at' => null])->save();
+        }
+    }
+
     public function assignQueueNumber(): void
     {
         if ($this->queue_number !== null) {
             return;
         }
 
-        $lastSequence = self::query()
-            ->whereDate('visit_date', $this->visit_date)
-            ->where('purpose', $this->purpose)
-            ->lockForUpdate()
-            ->pluck('queue_sequence')
-            ->max();
+        $date = Carbon::parse($this->visit_date)->toDateString();
 
-        $this->queue_sequence = ((int) $lastSequence) + 1;
+        // Penghitung per tanggal & jenis kunjungan yang dikunci: nomor tidak pernah kembar walau diambil bersamaan.
+        $this->queue_sequence = DocumentCounter::next(
+            "queue:{$date}:{$this->purpose->value}",
+            fn () => (int) self::query()->whereDate('visit_date', $date)->where('purpose', $this->purpose)->max('queue_sequence'),
+        );
         $this->queue_number = sprintf('%s-%03d', $this->purpose->queuePrefix(), $this->queue_sequence);
     }
 }

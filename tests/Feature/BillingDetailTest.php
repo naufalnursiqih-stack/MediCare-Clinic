@@ -33,7 +33,9 @@ class BillingDetailTest extends TestCase
             self::API.'/companies/1/mcu-packages' => Http::response($this->envelope([
                 ['mcuPackageId' => 1, 'customPrice' => 1100000, 'status' => 'ACTIVE', 'mcuPackage' => ['id' => 1, 'code' => 'KMU01', 'name' => 'KMU01 CAV MALE', 'price' => 1250000]],
             ])),
-            self::API.'/mcu-packages/*' => Http::response($this->envelope(['id' => 1, 'examinations' => []])),
+            self::API.'/mcu-packages/*' => Http::response($this->envelope(['id' => 1, 'examinations' => [
+                ['name' => 'Leukosit', 'category' => ['name' => 'Hematologi Rutin', 'unit' => ['name' => 'LABORATORIUM']]],
+            ]])),
             self::API.'/mcu-packages*' => Http::response($this->envelope([
                 ['id' => 1, 'code' => 'KMU01', 'name' => 'KMU01 CAV MALE', 'price' => 1250000, 'status' => 'ACTIVE'],
             ])),

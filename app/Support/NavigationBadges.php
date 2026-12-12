@@ -84,8 +84,11 @@ class NavigationBadges
                 ->max('consented_at'),
             '/cms/front-office/antrian' => fn () => PatientVisit::query()->queuedToday()->max('registered_at'),
             '/cms/poli-mcu/pemeriksaan' => fn () => $this->latest($this->queue->awaitingPhysical($this->queue->today())->pluck('registered_at')),
+            // Siap resume, atau hasil yang direvisi unit setelah sertifikat terbit (perlu ditinjau ulang).
             '/cms/poli-mcu/resume' => fn () => $this->latest(
-                $this->queue->readyForResume($this->queue->today())->map(fn (PatientVisit $visit) => $visit->stations->max('finished_at')),
+                $this->queue->readyForResume($this->queue->today())
+                    ->map(fn (PatientVisit $visit) => $visit->stations->max('finished_at'))
+                    ->push(PatientVisit::query()->whereNotNull('review_requested_at')->max('review_requested_at')),
             ),
             '/cms/poli-umum' => fn () => PatientVisit::query()
                 ->queuedToday()

@@ -3,6 +3,7 @@ import {
     HeartPulse,
     ClipboardCheck,
     ClipboardList,
+    FileSignature,
     FileText,
     Home,
     LayoutDashboard,
@@ -19,6 +20,7 @@ import {
     FileSearch,
     FlaskConical,
     Tags,
+    Trash2,
     type LucideIcon,
 } from 'lucide-react';
 
@@ -70,6 +72,7 @@ const poliMcu: NavItem[] = [
     { href: '/cms/poli-mcu/pemeriksaan', label: 'Pemeriksaan', icon: Stethoscope },
     monitoring,
     { href: '/cms/poli-mcu/resume', label: 'Resume & Fit to Work', icon: ShieldCheck },
+    { href: '/cms/poli-mcu/riwayat', label: 'Riwayat MCU', icon: History },
 ];
 
 /** Menu Poli Umum: dokter yang sama (role Poli MCU) memeriksa pasien Pelayanan Umum. */
@@ -91,6 +94,8 @@ const masterData: NavItem[] = [
     { href: '/cms/companies', label: 'Perusahaan', icon: Building2 },
     { href: '/cms/mcu-packages', label: 'Paket MCU', icon: Package },
     { href: '/cms/examinations', label: 'Item Pemeriksaan', icon: ClipboardList },
+    { href: '/cms/consent', label: 'Master Consent', icon: FileSignature },
+    { href: '/cms/sampah-pasien', label: 'Sampah Pasien', icon: Trash2 },
     { href: '/cms/peta-role', label: 'Peta Role', icon: FileText },
 ];
 
@@ -98,7 +103,17 @@ const masterData: NavItem[] = [
 export function navigationFor(role: StaffRole | null): NavGroup[] {
     switch (role) {
         case 'front_office':
-            return [{ title: null, items: [...frontOffice, monitoring, patients] }];
+            return [
+                { title: null, items: [...frontOffice, monitoring, patients] },
+                // FO-5: FO bisa menambah perusahaan dan membuat paket.
+                {
+                    title: 'Data Master',
+                    items: [
+                        { href: '/cms/companies', label: 'Daftar Perusahaan', icon: Building2 },
+                        { href: '/cms/mcu-packages', label: 'Paket MCU', icon: Package },
+                    ],
+                },
+            ];
         case 'finance':
             return [
                 { title: null, items: [{ href: '/cms/finance', label: 'Beranda Finance', icon: Home }, billing, monitoring] },

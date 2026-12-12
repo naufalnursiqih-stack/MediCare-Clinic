@@ -2,13 +2,17 @@
 
 namespace App\Http\Controllers\Cms;
 
+use App\Enums\InvoiceStatus;
 use App\Enums\PriceChangeType;
+use App\Models\ArchivedCompany;
+use App\Models\CompanyInvoice;
 use App\Models\McuPackageAddon;
 use App\Services\Billing\PriceChangeRecorder;
 use App\Services\Meidac\CodeGenerator;
 use App\Services\Meidac\CompanyCodeGenerator;
 use App\Services\Meidac\MeidacApi;
 use App\Services\Meidac\MeidacApiException;
+use App\Support\ApiSession;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -36,8 +40,13 @@ class CompanyController extends CmsController
     {
         $filters = $this->filters($request, ['search', 'status', 'cooperationType', 'page']);
 
+        $page = $this->api->get('companies', [...$filters, 'limit' => self::PER_PAGE])->paginated();
+        $visible = ArchivedCompany::withoutArchived($page['items']);
+        $page['meta']['total'] = max(0, (int) ($page['meta']['total'] ?? count($page['items'])) - (count($page['items']) - count($visible)));
+        $page['items'] = $visible;
+
         return Inertia::render('cms/companies/index', [
-            'companies' => $this->api->get('companies', [...$filters, 'limit' => self::PER_PAGE])->paginated(),
+            'companies' => $page,
             'filters' => $filters,
         ]);
     }
@@ -71,6 +80,8 @@ class CompanyController extends CmsController
      */
     public function show(int $company): Response
     {
+        $this->abortIfArchived($company);
+
         // Dua request dijalankan paralel agar halaman tidak menunggu dua kali.
         $responses = $this->api->getMany([
             'company' => "companies/{$company}",
@@ -102,6 +113,8 @@ class CompanyController extends CmsController
 
     public function edit(int $company): Response
     {
+        $this->abortIfArchived($company);
+
         $current = $this->api->get("companies/{$company}")->array();
 
         return Inertia::render('cms/companies/form', [
@@ -121,6 +134,56 @@ class CompanyController extends CmsController
         Inertia::flash('success', $response->message ?: 'Data perusahaan diperbarui.');
 
         return to_route('cms.companies.show', $company);
+    }
+
+    /**
+     * Hapus perusahaan: backend belum punya hapus, jadi perusahaan dinonaktifkan di backend lalu
+     * disembunyikan di aplikasi ini. Ditolak bila masih ada invoice yang belum lunas.
+     * Kunjungan & invoice lama tidak berubah.
+     */
+    public function destroy(int $company, ApiSession $session): RedirectResponse
+    {
+        $this->abortIfArchived($company);
+
+        $current = $this->api->get("companies/{$company}")->array();
+        $name = $current['name'] ?? '#'.$company;
+
+        $unpaid = CompanyInvoice::query()->where('company_id', $company)->where('status', InvoiceStatus::Issued)->count();
+
+        if ($unpaid > 0) {
+            Inertia::flash('error', "{$name} masih punya {$unpaid} invoice yang belum lunas. Selesaikan dulu sebelum menghapus perusahaan.");
+
+            return to_route('cms.companies.show', $company);
+        }
+
+        if (($current['status'] ?? null) !== 'INACTIVE') {
+            $this->api->patch("companies/{$company}/status", ['status' => 'INACTIVE']);
+        }
+
+        ArchivedCompany::query()->create([
+            'company_id' => $company,
+            'code' => $current['code'] ?? null,
+            'name' => $current['name'] ?? null,
+            'archived_by' => $session->name('cms'),
+        ]);
+
+        // Pasien yang masih terhubung perlu dirapikan agar paket kontrak perusahaan baru muncul untuk mereka.
+        $linked = (int) rescue(fn () => $this->api->get('cms/patients', ['companyId' => $company, 'limit' => 1])->paginated()['meta']['total'], 0, false);
+
+        if ($linked > 0) {
+            Inertia::flash('success', "Perusahaan {$name} dihapus. Masih ada {$linked} pasien yang terhubung: pindahkan ke perusahaan lain, jadikan pasien umum, atau pindahkan ke Sampah.");
+
+            return to_route('cms.companies.archived');
+        }
+
+        Inertia::flash('success', "Perusahaan {$name} dihapus.");
+
+        return to_route('cms.companies.index');
+    }
+
+    private function abortIfArchived(int $company): void
+    {
+        abort_if(ArchivedCompany::isArchived($company), 404, 'Perusahaan ini sudah dihapus.');
     }
 
     /**

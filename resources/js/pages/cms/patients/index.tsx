@@ -1,4 +1,4 @@
-import { Link, usePage } from '@inertiajs/react';
+import { usePage } from '@inertiajs/react';
 import { Plus } from 'lucide-react';
 
 import FilterBar from '@/components/cms/filter-bar';
@@ -19,13 +19,13 @@ export default function PatientIndex({ patients, filters, companies }: PatientIn
     return (
         <CmsLayout
             title="Pasien"
-            description="Master data pasien Klinik Sagraha Husada"
+            description="Master data pasien Klinik Klinika Medika Utama"
             actions={
                 isManager && (
-                    <Link href="/cms/patients/create" className={buttonClass.primary}>
+                    <a href="/register" className={buttonClass.primary}>
                         <Plus size={17} />
                         Tambah Pasien
-                    </Link>
+                    </a>
                 )
             }
         >

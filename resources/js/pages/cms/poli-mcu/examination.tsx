@@ -1,8 +1,10 @@
-import { Link, useForm } from '@inertiajs/react';
-import { CheckCircle2, LoaderCircle } from 'lucide-react';
+import { Link, router, useForm, usePage } from '@inertiajs/react';
+import { CheckCircle2, Lock, LoaderCircle, Pencil, PlayCircle } from 'lucide-react';
+import { useState } from 'react';
 import type { ReactNode } from 'react';
 
 import { AnthropometrySummary } from '@/components/cms/anthropometry';
+import { IdentityGate, visitIdentity } from '@/components/cms/identity-gate';
 import { EmptyState, FitBadge, PillToggleList, QueueNumber, RequirementTag, Segmented, StationChips } from '@/components/cms/clinic-ui';
 import { DetailList, Panel } from '@/components/cms/ui';
 import FormField from '@/components/form/form-field';
@@ -24,19 +26,31 @@ type ExaminationData = {
     exposures: string[];
     ppe_usage: string;
     work_accident: string;
+    /** Rincian kecelakaan kerja; hanya dikirim & disimpan bila work_accident = "Ya". */
+    work_accident_details: AccidentDetails;
     complaint: string;
     anamnesis: Answers;
     physical_exam: Answers;
     odontogram: Record<string, string>;
     other_notes: string;
     control_date: string;
+    /** Ukur ulang tensi oleh dokter (patokan utama); kosong = memakai hasil FO. */
+    doctor_systolic: string;
+    doctor_diastolic: string;
+    /** Wajib saat mengubah pemeriksaan yang sudah selesai (revisi). */
+    revision_reason?: string;
 };
+
+type AccidentDetails = { date: string; place: string; type: string; body_part: string; outcome: string; days_off: string; description: string };
+type AccidentOptions = { types: string[]; outcomes: string[] };
 
 type ExaminationProps = {
     visit: Visit | null;
     photo?: string | null;
     measurements?: Measurements | null;
     measuredBy?: string | null;
+    /** Tensi hasil FO bila dokter sudah mengukur ulang. */
+    foBloodPressure?: string | null;
     examination?: ExaminationData;
     sections?: FormSection[];
     teeth?: number[];
@@ -45,6 +59,13 @@ type ExaminationProps = {
     /** Unit penunjang tempat pasien sedang diperiksa (pemeriksaan dokter belum bisa dimulai). */
     busyAt?: string | null;
     exposureOptions?: string[];
+    accidentOptions?: AccidentOptions;
+    /** Status stasiun Pemeriksaan Fisik: pemeriksaan dimulai lewat tombol, bukan saat halaman dibuka. */
+    physical?: { status: string | null; performedBy: string | null; startedAt: string | null };
+    /** Sertifikat sudah terbit: pemeriksaan dokter hanya bisa dibaca. */
+    isLocked?: boolean;
+    /** Pemeriksaan fisik sudah selesai: bisa diubah sebagai revisi beralasan. */
+    canRevise?: boolean;
 };
 
 const SIDES = ['Kanan', 'Kiri', 'Kanan & Kiri'];
@@ -53,7 +74,8 @@ const SIDES = ['Kanan', 'Kiri', 'Kanan & Kiri'];
  * Pemeriksaan Poli MCU dengan susunan formulir lama klinik.
  * Item wajib sudah terisi nilai normal — dokter cukup mengubah yang tidak normal.
  */
-export default function Examination({ visit, photo, measurements, measuredBy, examination, sections, teeth, lastResult, nextVisits, exposureOptions, busyAt }: ExaminationProps) {
+export default function Examination({ visit, photo, measurements, measuredBy, foBloodPressure, examination, sections, teeth, lastResult, nextVisits, exposureOptions, accidentOptions = { types: [], outcomes: [] }, busyAt, physical, isLocked = false, canRevise = false }: ExaminationProps) {
+    const doctorName = usePage().props.auth.cms?.name ?? null;
     if (!visit || !examination || !sections || !teeth || !exposureOptions) {
         return (
             <CmsLayout title="Pemeriksaan Poli MCU">
@@ -72,71 +94,149 @@ export default function Examination({ visit, photo, measurements, measuredBy, ex
 
     return (
         <CmsLayout title="Pemeriksaan Poli MCU" description="Isian wajib sudah bernilai normal — ubah hanya yang tidak normal. Isian opsional boleh dikosongkan.">
-            {busyAt && (
-                <p className="mb-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
-                    Pasien ini sedang diperiksa di <b>{busyAt}</b>. Tunggu sampai selesai di sana, atau periksa pasien lain dulu.
-                </p>
-            )}
-            <div className="grid grid-cols-1 gap-4 sm:gap-6 xl:grid-cols-[300px_minmax(0,1fr)]">
-                <aside className="space-y-6 xl:sticky xl:top-6 xl:self-start">
-                    <Panel>
-                        <div className="flex gap-3">
-                            {photo && <img src={photo} alt={`Foto ${visit.patient.name}`} className="h-16 w-16 shrink-0 rounded-xl object-cover" />}
-                            <div className="min-w-0">
-                                <p className="text-lg font-bold text-navy">{visit.patient.name}</p>
-                                <p className="text-xs text-slate-500">
-                                    RM {visit.patient.medicalRecordNumber ?? '-'} · {visit.patient.age ?? '-'} th · {genderLabel(visit.patient.gender)}
-                                </p>
+            <IdentityGate identity={visitIdentity(visit, photo)} confirmKey={`mcu:${visit.id}`} enabled={!isLocked}>
+                {busyAt && (
+                    <p className="mb-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+                        Pasien ini belum bisa diperiksa: <b>{busyAt}</b>. Tunggu sebentar, atau periksa pasien lain dulu.
+                    </p>
+                )}
+                <StartBanner visitId={visit.id} physical={physical} isLocked={isLocked} canRevise={canRevise} doctorName={doctorName} isBusy={Boolean(busyAt)} />
+                <div className="grid grid-cols-1 gap-4 sm:gap-6 xl:grid-cols-[300px_minmax(0,1fr)]">
+                    <aside className="space-y-6 xl:sticky xl:top-6 xl:self-start">
+                        <Panel>
+                            <div className="flex gap-3">
+                                {photo && <img src={photo} alt={`Foto ${visit.patient.name}`} className="h-16 w-16 shrink-0 rounded-xl object-cover" />}
+                                <div className="min-w-0">
+                                    <p className="text-lg font-bold text-navy">{visit.patient.name}</p>
+                                    <p className="text-xs text-slate-500">
+                                        RM {visit.patient.medicalRecordNumber ?? '-'} · {visit.patient.age ?? '-'} th · {genderLabel(visit.patient.gender)}
+                                    </p>
+                                </div>
                             </div>
-                        </div>
-                        <div className="my-3 flex flex-wrap gap-2">
-                            <QueueNumber value={visit.queueNumber} />
-                            <span className="rounded-full bg-primary-soft px-2.5 py-1 text-xs font-semibold text-primary">{visit.mcuTypeLabel}</span>
-                            <span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-600">{workAreaLabel(visit.patient.workArea)}</span>
-                        </div>
-                        <DetailList
-                            items={[
-                                ['Perusahaan', visit.patient.companyName],
-                                ['Jabatan', visit.patient.jobPosition],
-                                ['Paket', visit.packageName],
-                                ['MCU terakhir', lastResult ? <FitBadge key="fit" decision={lastResult.decision} /> : 'Peserta baru'],
-                            ]}
-                        />
-                        <p className="mt-4 mb-2 text-sm font-semibold text-navy">Rute stasiun</p>
-                        <StationChips stations={visit.stations ?? []} />
-                    </Panel>
-
-                    <Panel title="Antropometri (Front Office)">
-                        <AnthropometrySummary data={measurements ?? null} gender={visit.patient.gender} measuredBy={measuredBy} />
-                    </Panel>
-
-                    {nextVisits.length > 0 && (
-                        <Panel title="Antrean berikutnya">
-                            <ul className="divide-y divide-slate-100">
-                                {nextVisits.map((next) => (
-                                    <li key={next.id}>
-                                        <Link href={`/cms/poli-mcu/pemeriksaan/${next.id}`} className="flex items-center gap-3 py-2.5 text-sm hover:text-primary">
-                                            <QueueNumber value={next.queueNumber} />
-                                            <span className="min-w-0 flex-1 truncate font-medium text-navy">{next.patient.name}</span>
-                                            <span className="text-xs text-slate-500">{durationSince(next.registeredAt)}</span>
-                                        </Link>
-                                    </li>
-                                ))}
-                            </ul>
+                            <div className="my-3 flex flex-wrap gap-2">
+                                <QueueNumber value={visit.queueNumber} />
+                                <span className="rounded-full bg-primary-soft px-2.5 py-1 text-xs font-semibold text-primary">{visit.mcuTypeLabel}</span>
+                                <span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-600">{workAreaLabel(visit.patient.workArea)}</span>
+                            </div>
+                            <DetailList
+                                items={[
+                                    ['Perusahaan', visit.patient.companyName],
+                                    ['Jabatan', visit.patient.jobPosition],
+                                    ['Paket', visit.packageName],
+                                    ['MCU terakhir', lastResult ? <FitBadge key="fit" decision={lastResult.decision} /> : 'Peserta baru'],
+                                ]}
+                            />
+                            <p className="mt-4 mb-2 text-sm font-semibold text-navy">Rute stasiun</p>
+                            <StationChips stations={visit.stations ?? []} />
                         </Panel>
-                    )}
-                </aside>
 
-                <ExaminationForm key={visit.id} visit={visit} initial={examination} sections={sections} teeth={teeth} exposureOptions={exposureOptions} />
-            </div>
+                        <Panel title="Antropometri (Front Office)">
+                            <AnthropometrySummary data={measurements ?? null} gender={visit.patient.gender} measuredBy={measuredBy} />
+                            {foBloodPressure && <p className="mt-2 text-xs text-slate-500">Tensi diukur ulang dokter · hasil FO {foBloodPressure} mmHg</p>}
+                        </Panel>
+
+                        {nextVisits.length > 0 && (
+                            <Panel title="Antrean berikutnya">
+                                <ul className="divide-y divide-slate-100">
+                                    {nextVisits.map((next) => (
+                                        <li key={next.id}>
+                                            <Link href={`/cms/poli-mcu/pemeriksaan/${next.id}`} className="flex items-center gap-3 py-2.5 text-sm hover:text-primary">
+                                                <QueueNumber value={next.queueNumber} />
+                                                <span className="min-w-0 flex-1 truncate font-medium text-navy">{next.patient.name}</span>
+                                                <span className="text-xs text-slate-500">{durationSince(next.registeredAt)}</span>
+                                            </Link>
+                                        </li>
+                                    ))}
+                                </ul>
+                            </Panel>
+                        )}
+                    </aside>
+
+                    <ExaminationForm
+                        key={visit.id}
+                        visit={visit}
+                        initial={examination}
+                        sections={sections}
+                        teeth={teeth}
+                        exposureOptions={exposureOptions}
+                        accidentOptions={accidentOptions}
+                        canSave={!isLocked && physical?.status === 'IN_PROGRESS'}
+                        busyAt={busyAt ?? null}
+                        isLocked={isLocked}
+                        canRevise={canRevise}
+                    />
+                </div>
+            </IdentityGate>
         </CmsLayout>
     );
 }
 
-type ExaminationFormProps = { visit: Visit; initial: ExaminationData; sections: FormSection[]; teeth: number[]; exposureOptions: string[] };
+/**
+ * Status pemeriksaan & tombol "Mulai periksa". Membuka halaman tidak mengubah status pasien;
+ * status baru berubah saat dokter menekan tombol (nama dokter dan jam mulai tercatat).
+ */
+function StartBanner({ visitId, physical, isLocked, canRevise, doctorName, isBusy }: { visitId: string; physical?: ExaminationProps['physical']; isLocked: boolean; canRevise: boolean; doctorName: string | null; isBusy: boolean }) {
+    const errors = usePage().props.errors as Record<string, string | undefined>;
+    const [processing, setProcessing] = useState(false);
 
-function ExaminationForm({ visit, initial, sections, teeth, exposureOptions }: ExaminationFormProps) {
-    const form = useForm<ExaminationData>(initial);
+    function start(takeOver = false) {
+        router.post(`/cms/poli-mcu/pemeriksaan/${visitId}/mulai`, takeOver ? { take_over: true } : {}, {
+            preserveScroll: true,
+            onStart: () => setProcessing(true),
+            onFinish: () => setProcessing(false),
+        });
+    }
+
+    if (isLocked || canRevise) {
+        return (
+            <p className="mb-4 flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-700">
+                <Lock size={16} />
+                {isLocked
+                    ? 'Sertifikat sudah terbit. Untuk mengubah, tekan "Ubah (revisi)" di bawah dan isi alasannya; resume akan ditandai perlu ditinjau ulang.'
+                    : 'Pemeriksaan fisik sudah selesai. Untuk mengubah, tekan "Ubah (revisi)" di bawah dan isi alasannya.'}
+            </p>
+        );
+    }
+
+    const status = physical?.status;
+    const takenByOther = status === 'IN_PROGRESS' && physical?.performedBy && physical.performedBy !== doctorName;
+
+    if (status === 'IN_PROGRESS' && !takenByOther) {
+        return null;
+    }
+
+    return (
+        <div className="mb-4 flex flex-col gap-3 rounded-xl border border-primary/30 bg-primary-soft px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="text-sm text-navy">
+                {takenByOther ? (
+                    <>
+                        Pasien ini <b>sedang diperiksa oleh {physical?.performedBy}</b>. Ambil alih hanya bila dokter tersebut tidak melanjutkan.
+                    </>
+                ) : (
+                    <>Pasien belum dipanggil. Tekan <b>Mulai periksa</b> saat pasien sudah di ruang dokter.</>
+                )}
+                {errors.start && <p className="mt-1 font-semibold text-red-600">{errors.start}</p>}
+            </div>
+            <button
+                type="button"
+                disabled={processing || isBusy}
+                onClick={() => (takenByOther ? window.confirm(`Ambil alih pemeriksaan dari ${physical?.performedBy}?`) && start(true) : start())}
+                className={cn(buttonClass.primary, 'shrink-0')}
+            >
+                {processing ? <LoaderCircle size={16} className="animate-spin" /> : <PlayCircle size={16} />}
+                {takenByOther ? 'Ambil alih' : 'Mulai periksa'}
+            </button>
+        </div>
+    );
+}
+
+type ExaminationFormProps = { visit: Visit; initial: ExaminationData; sections: FormSection[]; teeth: number[]; exposureOptions: string[]; accidentOptions: AccidentOptions; canSave: boolean; isLocked: boolean; canRevise: boolean; busyAt: string | null };
+
+function ExaminationForm({ visit, initial, sections, teeth, exposureOptions, accidentOptions, canSave: canSaveNew, isLocked, canRevise, busyAt }: ExaminationFormProps) {
+    const [starting, setStarting] = useState(false);
+    const [revising, setRevising] = useState(false);
+    const canSave = canSaveNew || revising;
+    const form = useForm<ExaminationData>({ ...initial, revision_reason: '' });
     const errors = form.errors as Record<string, string | undefined>;
     const field = (group: FormSection['group']) => (group === 'anamnesis' ? 'anamnesis' : 'physical_exam');
 
@@ -150,11 +250,17 @@ function ExaminationForm({ visit, initial, sections, teeth, exposureOptions }: E
     }
 
     function submit() {
+        form.transform(({ revision_reason, ...data }) => (revising ? { ...data, revision_reason } : data));
         form.put(`/cms/poli-mcu/pemeriksaan/${visit.id}`, {
+            onSuccess: () => {
+                setRevising(false);
+                form.setData('revision_reason', '');
+            },
             preserveScroll: true,
             onError: (fieldErrors) => {
                 // Error item formulir berbentuk "physical_exam.<item>.value"; gulir ke item pertama yang bermasalah.
-                const itemKey = Object.keys(fieldErrors)[0]?.split('.')[1];
+                const firstKey = Object.keys(fieldErrors)[0] ?? '';
+                const itemKey = firstKey.startsWith('work_accident_details.') ? 'work_accident_details' : firstKey.split('.')[1];
                 if (itemKey) document.getElementById(`field-${itemKey}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
             },
         });
@@ -206,6 +312,14 @@ function ExaminationForm({ visit, initial, sections, teeth, exposureOptions }: E
                                     <Segmented size="sm" value={form.data.work_accident} options={['Tidak', 'Ya'].map((value) => ({ value, label: value }))} onChange={(value) => form.setData('work_accident', value)} />
                                 </FormField>
                             </div>
+                            {form.data.work_accident === 'Ya' && (
+                                <AccidentForm
+                                    details={form.data.work_accident_details}
+                                    options={accidentOptions}
+                                    errors={errors}
+                                    onChange={(changes) => form.setData('work_accident_details', { ...form.data.work_accident_details, ...changes })}
+                                />
+                            )}
                         </div>
                     </SectionShell>
                 </div>
@@ -224,6 +338,15 @@ function ExaminationForm({ visit, initial, sections, teeth, exposureOptions }: E
                     )}
 
                     <SectionShell title={`${physicalSections.length + 1}. Lainnya`} optional>
+                        <div className="mb-4 grid gap-4 sm:grid-cols-2">
+                            <FormField id="doctor_systolic" label={<>Ukur ulang tensi · sistolik (mmHg)<RequirementTag optional /></>} error={errors.doctor_systolic}>
+                                <input id="doctor_systolic" type="number" inputMode="numeric" value={form.data.doctor_systolic} onChange={(event) => form.setData('doctor_systolic', event.target.value)} className={inputClass(errors.doctor_systolic)} />
+                            </FormField>
+                            <FormField id="doctor_diastolic" label={<>Diastolik (mmHg)<RequirementTag optional /></>} error={errors.doctor_diastolic}>
+                                <input id="doctor_diastolic" type="number" inputMode="numeric" value={form.data.doctor_diastolic} onChange={(event) => form.setData('doctor_diastolic', event.target.value)} className={inputClass(errors.doctor_diastolic)} />
+                            </FormField>
+                            <p className="text-xs text-slate-500 sm:col-span-2">Bila diisi, tensi dokter menjadi patokan resume; hasil pengukuran FO tetap tersimpan sebagai pembanding.</p>
+                        </div>
                         <div className="grid gap-4 sm:grid-cols-[1fr_220px]">
                             <FormField id="other_notes" label={<>Catatan lain<RequirementTag optional /></>} error={form.errors.other_notes}>
                                 <textarea id="other_notes" rows={3} value={form.data.other_notes} onChange={(event) => form.setData('other_notes', event.target.value)} className={inputClass(form.errors.other_notes)} />
@@ -240,15 +363,62 @@ function ExaminationForm({ visit, initial, sections, teeth, exposureOptions }: E
             <div className="sticky bottom-3 z-10 flex flex-col gap-2 rounded-2xl border border-line bg-white/95 p-3 shadow-lg backdrop-blur sm:bottom-4 sm:flex-row sm:items-center sm:justify-between sm:gap-3 sm:px-5 sm:py-4">
                 <p className="text-xs text-slate-500">
                     {Object.keys(form.errors).length > 0 ? (
-                        <span className="font-semibold text-red-600">Ada isian wajib yang belum lengkap.</span>
+                        <span className="font-semibold text-red-600">{errors.start ?? 'Ada isian wajib yang belum lengkap.'}</span>
+                    ) : revising ? (
+                        <span>Mode revisi: ubah isian yang salah, isi alasan, lalu simpan.</span>
+                    ) : isLocked ? (
+                        <span>Sertifikat sudah terbit — ubah lewat revisi.</span>
+                    ) : canRevise ? (
+                        <span>Pemeriksaan sudah selesai — ubah lewat revisi.</span>
+                    ) : !canSave && busyAt ? (
+                        <span className="font-semibold text-amber-700">Pasien belum bisa diperiksa: {busyAt}.</span>
+                    ) : !canSave ? (
+                        <span>Tekan Mulai periksa saat pasien sudah di ruang dokter.</span>
                     ) : (
                         <span className="max-sm:hidden">Temuan tidak normal ikut ke resume & usulan Fit to Work.</span>
                     )}
                 </p>
-                <button type="button" disabled={form.processing} onClick={submit} className={cn(buttonClass.primary, 'max-sm:w-full')}>
-                    {form.processing ? <LoaderCircle size={16} className="animate-spin" /> : <CheckCircle2 size={16} />}
-                    Simpan & kirim ke stasiun berikut
-                </button>
+                {canRevise && !revising ? (
+                    <button type="button" onClick={() => setRevising(true)} className={cn(buttonClass.secondary, 'max-sm:w-full')}>
+                        <Pencil size={16} />
+                        Ubah (revisi)
+                    </button>
+                ) : revising ? (
+                    <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                        <input
+                            value={form.data.revision_reason ?? ''}
+                            onChange={(event) => form.setData('revision_reason', event.target.value)}
+                            placeholder="Alasan revisi (wajib)"
+                            maxLength={500}
+                            className={inputClass(errors.revision_reason, 'sm:w-72')}
+                        />
+                        <button type="button" onClick={() => { setRevising(false); form.reset(); }} className={cn(buttonClass.secondary, 'max-sm:w-full')}>
+                            Batal
+                        </button>
+                        <button type="button" disabled={form.processing} onClick={submit} className={cn(buttonClass.primary, 'max-sm:w-full')}>
+                            {form.processing ? <LoaderCircle size={16} className="animate-spin" /> : <CheckCircle2 size={16} />}
+                            Simpan revisi
+                        </button>
+                    </div>
+                ) : !canSave && !isLocked ? (
+                    // Kunci Pasien: tombol Mulai periksa juga ada di bar bawah, nonaktif bila pasien sedang di unit lain.
+                    <button
+                        type="button"
+                        disabled={starting || Boolean(busyAt)}
+                        onClick={() =>
+                            router.post(`/cms/poli-mcu/pemeriksaan/${visit.id}/mulai`, {}, { preserveScroll: true, onStart: () => setStarting(true), onFinish: () => setStarting(false) })
+                        }
+                        className={cn(buttonClass.primary, 'max-sm:w-full')}
+                    >
+                        {starting ? <LoaderCircle size={16} className="animate-spin" /> : <PlayCircle size={16} />}
+                        Mulai periksa
+                    </button>
+                ) : (
+                    <button type="button" disabled={form.processing || !canSave} onClick={submit} className={cn(buttonClass.primary, 'max-sm:w-full')}>
+                        {form.processing ? <LoaderCircle size={16} className="animate-spin" /> : <CheckCircle2 size={16} />}
+                        Simpan & kirim ke stasiun berikut
+                    </button>
+                )}
             </div>
         </div>
     );
@@ -361,6 +531,56 @@ function ExamItem({ item, answer, error, onChange, sectionOptional }: { item: Fo
             )}
 
             {error && <p className="mt-1 text-xs text-red-600">{error}</p>}
+        </div>
+    );
+}
+
+/** Form isian kecelakaan kerja, tampil bila riwayat kecelakaan kerja dijawab "Ya". */
+function AccidentForm({ details, options, errors, onChange }: { details: AccidentDetails; options: AccidentOptions; errors: Record<string, string | undefined>; onChange: (changes: Partial<AccidentDetails>) => void }) {
+    const error = (key: keyof AccidentDetails) => errors[`work_accident_details.${key}`];
+
+    return (
+        <div id="field-work_accident_details" className="rounded-xl border border-amber-200 bg-amber-50/50 p-4">
+            <p className="mb-3 text-sm font-semibold text-navy">Rincian kecelakaan kerja</p>
+            <div className="grid gap-4 sm:grid-cols-2">
+                <FormField id="accident_date" label={<>Waktu kejadian<RequirementTag optional={false} /></>} error={error('date')}>
+                    <input id="accident_date" value={details.date} onChange={(event) => onChange({ date: event.target.value })} placeholder="mis. Maret 2023" maxLength={50} className={inputClass(error('date'))} />
+                </FormField>
+                <FormField id="accident_place" label={<>Tempat / perusahaan<RequirementTag optional /></>} error={error('place')}>
+                    <input id="accident_place" value={details.place} onChange={(event) => onChange({ place: event.target.value })} maxLength={150} className={inputClass(error('place'))} />
+                </FormField>
+                <FormField id="accident_type" label={<>Jenis kecelakaan<RequirementTag optional={false} /></>} error={error('type')}>
+                    <select id="accident_type" value={details.type} onChange={(event) => onChange({ type: event.target.value })} className={inputClass(error('type'))}>
+                        <option value="">Pilih jenis</option>
+                        {options.types.map((option) => (
+                            <option key={option} value={option}>
+                                {option}
+                            </option>
+                        ))}
+                    </select>
+                </FormField>
+                <FormField id="accident_body_part" label={<>Bagian tubuh yang cedera<RequirementTag optional={false} /></>} error={error('body_part')}>
+                    <input id="accident_body_part" value={details.body_part} onChange={(event) => onChange({ body_part: event.target.value })} placeholder="mis. tangan kanan" maxLength={150} className={inputClass(error('body_part'))} />
+                </FormField>
+                <FormField id="accident_outcome" label={<>Akibat<RequirementTag optional={false} /></>} error={error('outcome')}>
+                    <select id="accident_outcome" value={details.outcome} onChange={(event) => onChange({ outcome: event.target.value })} className={inputClass(error('outcome'))}>
+                        <option value="">Pilih akibat</option>
+                        {options.outcomes.map((option) => (
+                            <option key={option} value={option}>
+                                {option}
+                            </option>
+                        ))}
+                    </select>
+                </FormField>
+                <FormField id="accident_days_off" label={<>Lama tidak bekerja (hari)<RequirementTag optional /></>} error={error('days_off')}>
+                    <input id="accident_days_off" type="number" inputMode="numeric" min={0} value={details.days_off} onChange={(event) => onChange({ days_off: event.target.value })} className={inputClass(error('days_off'))} />
+                </FormField>
+                <div className="sm:col-span-2">
+                    <FormField id="accident_description" label={<>Kronologi singkat<RequirementTag optional /></>} error={error('description')}>
+                        <textarea id="accident_description" rows={2} value={details.description} onChange={(event) => onChange({ description: event.target.value })} maxLength={1000} className={inputClass(error('description'))} />
+                    </FormField>
+                </div>
+            </div>
         </div>
     );
 }

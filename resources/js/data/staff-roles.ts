@@ -68,16 +68,15 @@ export const staffRoleMap: RoleUnit[] = [
         status: 'Tersedia',
         backendRoles: ['NURSE · MTA'],
         subRoles: [
-            ['Nakes Visus', 'Visus jauh/dekat (dengan & tanpa koreksi), tes buta warna (Ishihara), lapang pandang, & rekomendasi kacamata. Hasil langsung masuk ke Poli MCU.'],
+            ['Nakes Visus', 'Visus jauh/dekat (dengan & tanpa koreksi), lapang pandang, & rekomendasi kacamata. Hasil otomatis masuk ke form pemeriksaan dokter Poli MCU. Tes buta warna (Ishihara) dilakukan dokter.'],
         ],
     },
     {
         unit: 'Laboratorium',
         status: 'Tersedia',
-        backendRoles: ['NURSE · LAB', 'DOCTOR · LAB'],
+        backendRoles: ['NURSE · LAB'],
         subRoles: [
-            ['Nakes Laboratorium', 'Mengisi hasil tiap item lab sesuai paket (penanda tinggi/rendah otomatis dari nilai rujukan), narkoba & malaria Negatif/Positif, lampiran PDF opsional.'],
-            ['Dokter Patologi Klinik', 'Validasi hasil lab & flag nilai kritis.'],
+            ['Analis Laboratorium', 'Pengambilan sampel di awal kunjungan, lalu mengisi hasil tiap item lab sesuai paket (penanda tinggi/rendah otomatis dari nilai rujukan), narkoba & malaria Negatif/Positif, lampiran PDF opsional.'],
         ],
     },
     {

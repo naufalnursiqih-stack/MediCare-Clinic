@@ -311,11 +311,10 @@ class ExaminationForm
                 $this->item('ikterus', 'Ikterus'),
                 $this->item('anemis', 'Anemis'),
                 $this->item('pupil', 'Pupil', 'normal', sides: true),
-                $this->item('buta_warna', 'Buta warna', ['Tidak Ada', 'Parsial', 'Total'], optional: true),
+                $this->item('buta_warna', 'Buta warna (Ishihara)', ['Tidak Ada', 'Parsial', 'Total']),
+                // L3: klinik hanya memeriksa visus jauh; visus dekat & lapang pandang tidak diperiksa.
                 $this->item('visus_jauh', 'Visus jauh', 'normal', sides: true, optional: true, acuity: true),
-                $this->item('visus_dekat', 'Visus dekat', 'normal', sides: true, optional: true),
-                $this->item('lapang_pandang', 'Lapang pandang', 'normal', sides: true, optional: true),
-            ], note: 'Visus, buta warna, dan lapang pandang opsional — sudah diperiksa di stasiun Poli Mata.'),
+            ], note: 'Tes buta warna (Ishihara) diperiksa dokter. Visus jauh terisi otomatis dari stasiun Visus; dokter boleh mengoreksi.'),
             $this->section('telinga', 'Telinga', self::PHYSICAL, [
                 $this->item('serumen', 'Serumen', sides: true),
                 $this->item('otitis', 'Otitis', sides: true),

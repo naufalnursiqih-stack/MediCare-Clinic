@@ -6,10 +6,13 @@ const STROKE_WIDTH = 2.5;
 type ConsentSignatureProps = {
     /** Dipanggil dengan gambar tanda tangan (data URL PNG). */
     onPreview: (signature: string) => void;
+    /** Label tombol lanjut (bawaan: "Lihat Preview"). */
+    submitLabel?: string;
+    disabled?: boolean;
 };
 
 /** Area tanda tangan digital berbasis canvas (jari, stylus, atau mouse). */
-export default function ConsentSignature({ onPreview }: ConsentSignatureProps) {
+export default function ConsentSignature({ onPreview, submitLabel = 'Lihat Preview', disabled = false }: ConsentSignatureProps) {
     const canvasRef = useRef<HTMLCanvasElement>(null);
     const [isDrawing, setIsDrawing] = useState(false);
     const [hasSignature, setHasSignature] = useState(false);
@@ -112,10 +115,10 @@ export default function ConsentSignature({ onPreview }: ConsentSignatureProps) {
                 <button
                     type="button"
                     onClick={showPreview}
-                    disabled={!hasSignature}
+                    disabled={!hasSignature || disabled}
                     className="rounded-lg bg-ink px-5 py-3 text-sm font-semibold text-white transition hover:bg-ink-dark disabled:cursor-not-allowed disabled:opacity-40"
                 >
-                    Lihat Preview
+                    {submitLabel}
                 </button>
             </div>
         </section>

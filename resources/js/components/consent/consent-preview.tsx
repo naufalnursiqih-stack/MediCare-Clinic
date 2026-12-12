@@ -1,5 +1,5 @@
 import { router } from '@inertiajs/react';
-import { AlertCircle, ArrowLeft, ArrowRight, CheckCircle2, FileText, LoaderCircle, ShieldCheck } from 'lucide-react';
+import { ArrowLeft, ArrowRight, CheckCircle2, FileText, LoaderCircle, ShieldCheck } from 'lucide-react';
 import { useState } from 'react';
 
 import ConsentLetter from '@/components/consent/consent-letter';
@@ -20,9 +20,7 @@ type ConsentPreviewProps = {
 };
 
 function decisionLabel(decision: ConsentDecision | null | undefined): string {
-    if (decision === 'AGREE') return 'Setuju';
-    if (decision === 'DISAGREE') return 'Tidak Setuju';
-    return 'Belum dipilih';
+    return decision === 'AGREE' ? 'Setuju' : 'Belum disetujui';
 }
 
 /** Data identitas pada surat persetujuan. */
@@ -52,15 +50,14 @@ function letterParagraphs(document: ConsentDocumentContent): string[] {
 export default function ConsentPreview({ visitId, patient, documents, signature, decisions, onBack }: ConsentPreviewProps) {
     const [isSubmitting, setIsSubmitting] = useState(false);
     const approvedDocuments = documents.filter((document) => decisions[document.key] === 'AGREE');
-    const hasDeclined = documents.some((document) => decisions[document.key] === 'DISAGREE');
     const letterPatient = toLetterPatient(patient);
     const today = formatLongDate(localDate());
 
-    /** Simpan keputusan + tanda tangan; server membalas dengan redirect ke halaman antrean. */
+    /** Simpan persetujuan + tanda tangan; server membalas dengan redirect ke halaman antrean. */
     function confirmAndContinue() {
         router.post(
             '/consent',
-            { visitId, decisions: Object.fromEntries(documents.map((document) => [document.key, decisions[document.key]])), signature },
+            { visitId, agreements: Object.fromEntries(documents.map((document) => [document.key, decisions[document.key] === 'AGREE'])), signature },
             {
                 onStart: () => setIsSubmitting(true),
                 onFinish: () => setIsSubmitting(false),
@@ -80,7 +77,7 @@ export default function ConsentPreview({ visitId, patient, documents, signature,
                     <p className="text-[11px] font-semibold tracking-[0.18em] text-sky uppercase">Tahap Pendaftaran</p>
                     <h1 className="mt-1 text-2xl font-bold text-ink sm:text-3xl">Preview Dokumen Persetujuan</h1>
                     <p className="mt-2 text-sm leading-6 text-slate-500">
-                        Periksa kembali keputusan dan dokumen persetujuan Anda sebelum melanjutkan.
+                        Periksa kembali dokumen persetujuan Anda sebelum melanjutkan.
                     </p>
                 </div>
 
@@ -90,11 +87,11 @@ export default function ConsentPreview({ visitId, patient, documents, signature,
                     <p className="mt-1 text-sm font-semibold break-all text-ink">{visitId || '-'}</p>
                 </section>
 
-                {/* Ringkasan keputusan */}
+                {/* Ringkasan persetujuan */}
                 <section className="mb-6 rounded-2xl border border-slate-200 bg-white p-4 sm:p-5">
                     <div className="mb-4 flex items-center gap-2">
                         <CheckCircle2 size={19} className="text-sky" />
-                        <h2 className="font-bold text-ink">Ringkasan Keputusan Pasien</h2>
+                        <h2 className="font-bold text-ink">Ringkasan Persetujuan Pasien</h2>
                     </div>
 
                     <div className="space-y-3">
@@ -154,20 +151,6 @@ export default function ConsentPreview({ visitId, patient, documents, signature,
                     <div className="rounded-xl border border-slate-200 bg-white p-6 text-center">
                         <p className="text-sm text-slate-500">Tidak ada dokumen yang dipilih Setuju.</p>
                     </div>
-                )}
-
-                {/* Info bila ada yang tidak disetujui */}
-                {hasDeclined && (
-                    <section className="mt-8 flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4">
-                        <AlertCircle size={20} className="mt-0.5 shrink-0 text-amber-700" />
-                        <div>
-                            <h2 className="text-sm font-bold text-amber-900">Keputusan Tidak Setuju</h2>
-                            <p className="mt-1 text-xs leading-5 text-amber-800">
-                                Pilihan Tidak Setuju tetap menjadi bagian dari catatan keputusan pasien dan tidak
-                                ditampilkan sebagai dokumen yang disetujui.
-                            </p>
-                        </div>
-                    </section>
                 )}
 
                 {/* Tombol aksi */}

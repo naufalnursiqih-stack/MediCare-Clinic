@@ -6,7 +6,7 @@ import ExaminationChecklist, { treeHasVisusItem } from '@/components/cms/examina
 import StatusSelect from '@/components/cms/status-select';
 import { DetailList, Panel } from '@/components/cms/ui';
 import CmsLayout from '@/layouts/cms-layout';
-import { buttonClass, canManage } from '@/lib/cms';
+import { buttonClass } from '@/lib/cms';
 import { formatCurrency, formatDateTime } from '@/lib/utils';
 import type { ExaminationTreeUnit, McuPackage, PriceHistory } from '@/types/api';
 import type { PackageAddons } from '@/types/clinic';
@@ -35,7 +35,9 @@ function text(value: unknown, fallback = '-'): string {
 }
 
 export default function McuPackageShow({ package: mcuPackage, tree, addons, priceHistories, priceChanges }: McuPackageShowProps) {
-    const isManager = canManage(usePage().props.auth.cms?.role);
+    const role = usePage().props.auth.cms?.role;
+    // FO-5: FO boleh membuat; mengubah/menghapus/status/harga kontrak tetap Super User.
+    const isSuperUser = role === 'SUPER_ADMIN';
     const [isDeleting, setIsDeleting] = useState(false);
 
     function deletePackage() {
@@ -73,7 +75,7 @@ Paket dinonaktifkan dan tidak bisa dipilih lagi saat pendaftaran maupun kontrak 
                     <Link href="/cms/mcu-packages" className={buttonClass.secondary}>
                         Kembali
                     </Link>
-                    {isManager && (
+                    {isSuperUser && (
                         <>
                             <button type="button" onClick={deletePackage} disabled={isDeleting} className={buttonClass.danger}>
                                 <Trash2 size={16} />
@@ -103,12 +105,12 @@ Paket dinonaktifkan dan tidak bisa dipilih lagi saat pendaftaran maupun kontrak 
                                     url={`/cms/mcu-packages/${mcuPackage.id}/status`}
                                     value={mcuPackage.status}
                                     options={['DRAFT', 'ACTIVE', 'INACTIVE']}
-                                    disabled={!isManager}
+                                    disabled={!isSuperUser}
                                 />,
                             ],
                             ['Jumlah item', tree ? itemCount : (mcuPackage.examinationsCount ?? '-')],
                             ['Tambahan Treadmill', addons.treadmillEnabled ? formatCurrency(addons.treadmillPrice ?? 0) : 'Tidak tersedia'],
-                            ['Paket untuk', addons.ownerCompanyId !== null ? `Khusus ${addons.ownerCompanyName ?? `perusahaan #${addons.ownerCompanyId}`}` : 'Umum (semua perusahaan)'],
+                            ['Paket untuk', addons.ownerCompanyId !== null ? `Khusus ${addons.ownerCompanyName ?? 'perusahaan'} (ID ${addons.ownerCompanyId})${addons.ownerArchived ? ' · perusahaan ini sudah dihapus, ubah ke perusahaan yang aktif' : ''}` : 'Umum (semua perusahaan)'],
                             ['Paket umum', addons.isGeneral ? 'Ya, ditawarkan ke pasien tanpa kontrak' : 'Tidak'],
                             ['Deskripsi', text(mcuPackage.description)],
                         ]}

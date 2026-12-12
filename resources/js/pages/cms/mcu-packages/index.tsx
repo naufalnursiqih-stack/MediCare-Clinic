@@ -17,7 +17,10 @@ type McuPackageIndexProps = {
 };
 
 export default function McuPackageIndex({ packages, owners, filters }: McuPackageIndexProps) {
-    const isManager = canManage(usePage().props.auth.cms?.role);
+    const role = usePage().props.auth.cms?.role;
+    const isManager = canManage(role);
+    // FO-5: FO boleh membuat; mengubah/menghapus/status/harga kontrak tetap Super User.
+    const isSuperUser = role === 'SUPER_ADMIN';
 
     return (
         <CmsLayout
@@ -71,7 +74,7 @@ export default function McuPackageIndex({ packages, owners, filters }: McuPackag
                         {
                             label: 'Status',
                             render: (row) => (
-                                <StatusSelect url={`/cms/mcu-packages/${row.id}/status`} value={row.status} options={['DRAFT', 'ACTIVE', 'INACTIVE']} disabled={!isManager} />
+                                <StatusSelect url={`/cms/mcu-packages/${row.id}/status`} value={row.status} options={['DRAFT', 'ACTIVE', 'INACTIVE']} disabled={!isSuperUser} />
                             ),
                         },
                         { label: '', render: (row) => <RowLink href={`/cms/mcu-packages/${row.id}`}>Detail</RowLink> },

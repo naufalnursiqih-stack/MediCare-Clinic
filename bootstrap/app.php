@@ -23,7 +23,9 @@ return Application::configure(basePath: dirname(__DIR__))
     )
     ->withMiddleware(function (Middleware $middleware): void {
         // Di Vercel aplikasi berada di belakang proxy HTTPS; tanpa ini URL aset dibuat "http://".
-        $middleware->trustProxies(at: '*');
+        // Di server sendiri, isi TRUSTED_PROXIES dengan IP proxy/load balancer (pisahkan dengan koma).
+        $proxies = (string) env('TRUSTED_PROXIES', '*');
+        $middleware->trustProxies(at: $proxies === '*' ? '*' : array_map('trim', explode(',', $proxies)));
 
         $middleware->web(append: [
             HandleInertiaRequests::class,

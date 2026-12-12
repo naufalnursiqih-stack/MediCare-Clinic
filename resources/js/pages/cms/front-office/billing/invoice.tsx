@@ -1,5 +1,5 @@
-import { Link, useForm } from '@inertiajs/react';
-import { CheckCircle2, Printer } from 'lucide-react';
+import { Link, router, useForm } from '@inertiajs/react';
+import { CheckCircle2, Printer, XCircle } from 'lucide-react';
 
 import { useCanManageInvoices } from '@/hooks/use-staff-access';
 import CmsLayout from '@/layouts/cms-layout';
@@ -15,11 +15,16 @@ type InvoiceItem = {
     service: string;
     treadmill: string | null;
     price: number;
+    /** Alasan perubahan harga oleh FO (FO-4). */
+    note?: string | null;
 };
 
 type InvoiceProps = {
     invoice: {
-        number: string;
+        /** Tidak ada pada pratinjau. */
+        id?: number;
+        /** null pada pratinjau: nomor baru diberikan saat diterbitkan. */
+        number: string | null;
         companyId: number;
         companyName: string;
         period: string;
@@ -32,7 +37,7 @@ type InvoiceProps = {
         dueAt: string;
         status: 'ISSUED' | 'PAID' | 'OVERDUE' | null;
     };
-    /** true = pratinjau sebelum diterbitkan (nomor masih perkiraan). */
+    /** true = pratinjau sebelum diterbitkan (belum bernomor). */
     isPreview: boolean;
 };
 
@@ -44,7 +49,7 @@ export default function Invoice({ invoice, isPreview }: InvoiceProps) {
     return (
         <CmsLayout
             title={isPreview ? 'Pratinjau Invoice' : `Invoice ${invoice.number}`}
-            description={isPreview ? 'Periksa rincian sebelum diterbitkan. Nomor invoice final dibuat saat diterbitkan.' : undefined}
+            description={isPreview ? 'Periksa rincian sebelum diterbitkan. Nomor invoice diberikan saat diterbitkan.' : undefined}
             actions={
                 <>
                     <Link href="/cms/front-office/billing" className={buttonClass.secondary}>
@@ -54,6 +59,19 @@ export default function Invoice({ invoice, isPreview }: InvoiceProps) {
                         <Printer size={16} />
                         Cetak / PDF
                     </button>
+                    {!isPreview && canManageInvoices && invoice.status !== 'PAID' && (
+                        <button
+                            type="button"
+                            onClick={() =>
+                                window.confirm(`Batalkan invoice ${invoice.number}?\n\nKunjungan di invoice ini kembali bisa ditagihkan. Nomor invoice tidak dipakai ulang. Invoice yang sudah lunas tidak bisa dibatalkan.`) &&
+                                router.delete(`/cms/front-office/billing/${invoice.id}`)
+                            }
+                            className={buttonClass.danger}
+                        >
+                            <XCircle size={16} />
+                            Batalkan invoice
+                        </button>
+                    )}
                     {isPreview && canManageInvoices && (
                         <button type="button" disabled={issue.processing} onClick={() => issue.post('/cms/front-office/billing')} className={buttonClass.primary}>
                             <CheckCircle2 size={16} />
@@ -66,15 +84,15 @@ export default function Invoice({ invoice, isPreview }: InvoiceProps) {
             <article className="mx-auto max-w-[210mm] bg-white p-8 text-sm text-slate-800 shadow-md sm:p-12 print:max-w-none print:p-0 print:shadow-none">
                 <header className="flex items-start justify-between gap-6 border-b-4 border-double border-slate-800 pb-4">
                     <div className="flex items-center gap-4">
-                        <img src="/images/logo-klinik-sagraha.png" alt="Klinik Sagraha Husada" className="h-14 w-auto" />
+                        <img src="/images/logo-klinika-medika-utama.png" alt="Klinik Klinika Medika Utama" className="h-14 w-auto" />
                         <div>
-                            <p className="font-bold text-navy">KLINIK SAGRAHA HUSADA</p>
+                            <p className="font-bold text-navy">KLINIK KLINIKA MEDIKA UTAMA</p>
                             <p className="text-xs text-slate-500">Layanan Medical Check Up & Kesehatan Kerja</p>
                         </div>
                     </div>
                     <div className="text-right">
                         <p className="text-2xl font-bold tracking-wide text-navy">INVOICE</p>
-                        <p className="font-mono text-xs">{invoice.number}</p>
+                        <p className="font-mono text-xs">{invoice.number ?? 'Nomor diberikan saat diterbitkan'}</p>
                     </div>
                 </header>
 
@@ -153,7 +171,10 @@ export default function Invoice({ invoice, isPreview }: InvoiceProps) {
                                             {item.medicalRecordNumber && <p className="text-[11px] text-slate-500">{item.medicalRecordNumber}</p>}
                                         </td>
                                         <td className="py-1.5 pr-2">{item.purpose}</td>
-                                        <td className="py-1.5 pr-2">{item.service}</td>
+                                        <td className="py-1.5 pr-2">
+                                            {item.service}
+                                            {item.note && <span className="block text-xs text-slate-500 italic">Harga khusus: {item.note}</span>}
+                                        </td>
                                         <td className="py-1.5 pr-2">{item.treadmill ?? '-'}</td>
                                         <td className="py-1.5 text-right whitespace-nowrap">{formatCurrency(item.price)}</td>
                                     </tr>
@@ -168,7 +189,7 @@ export default function Invoice({ invoice, isPreview }: InvoiceProps) {
                     <div className="text-center text-xs">
                         <p>Hormat kami,</p>
                         <div className="h-16" />
-                        <p className="font-bold text-navy">Klinik Sagraha Husada</p>
+                        <p className="font-bold text-navy">Klinik Klinika Medika Utama</p>
                     </div>
                 </footer>
             </article>

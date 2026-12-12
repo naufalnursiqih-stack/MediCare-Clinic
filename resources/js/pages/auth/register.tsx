@@ -39,9 +39,11 @@ type CompanyOption = { id: number; code: string; name: string };
 type RegisterProps = {
     /** Perusahaan MOU aktif dari GET /api/v1/public/companies (dimuat setelah halaman tampil). */
     companies?: CompanyOption[];
+    /** Dibuka petugas FO yang login CMS. */
+    staffMode?: boolean;
 };
 
-export default function Register({ companies }: RegisterProps) {
+export default function Register({ companies, staffMode = false }: RegisterProps) {
     const { flash } = usePage();
     const registration = flash.registration;
 
@@ -460,7 +462,7 @@ export default function Register({ companies }: RegisterProps) {
                                     />
                                     <p className="text-xs leading-5 text-slate-500">
                                         Pilih ini jika perusahaan Anda belum memiliki kerja sama (MOU) dengan Klinik
-                                        Sagraha Husada.
+                                        Klinika Medika Utama.
                                     </p>
                                 </div>
                             )}
@@ -512,6 +514,12 @@ export default function Register({ companies }: RegisterProps) {
                         </p>
                     </FormSection>
 
+                    {staffMode && !registration && (
+                        <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm leading-6 text-amber-900">
+                            <b>Mode petugas Front Office.</b> Untuk pengembangan pakai email uji; pasien tanpa HP tidak perlu verifikasi email. Setelah berhasil, lanjut ke Pendaftaran FO.
+                        </div>
+                    )}
+
                     {formError && (
                         <div
                             role="alert"
@@ -521,12 +529,28 @@ export default function Register({ companies }: RegisterProps) {
                         </div>
                     )}
 
-                    {registration && (
+                    {registration?.frontOfficeUrl && (
+                        <div role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm leading-6 text-emerald-900">
+                            <p className="font-semibold">{registration.name ?? 'Pasien'} berhasil didaftarkan.</p>
+                            <p>Lanjutkan di Pendaftaran FO: pilih tujuan & paket, tanda tangan persetujuan, lalu cetak struk antrean.</p>
+                            <div className="mt-3 flex flex-col gap-2 sm:flex-row">
+                                <a href={registration.frontOfficeUrl} className="inline-flex items-center justify-center rounded-xl bg-primary px-4 py-2.5 font-semibold text-white">
+                                    Lanjut ke Pendaftaran FO
+                                </a>
+                                <a href="/register" className="inline-flex items-center justify-center rounded-xl border border-emerald-300 bg-white px-4 py-2.5 font-semibold text-emerald-800">
+                                    Daftarkan pasien lain
+                                </a>
+                            </div>
+                        </div>
+                    )}
+
+                    {registration && !registration.frontOfficeUrl && (
                         <div
                             role="status"
                             className="rounded-xl border border-blue-100 bg-blue-50 p-4 text-sm leading-6 text-blue-800"
                         >
                             <p>{registration.message}</p>
+                            <p className="mt-1">Selanjutnya masuk ke portal dengan NIK atau No. HP dan password Anda.</p>
 
                             {registration.verificationUrl && (
                                 <a
@@ -559,7 +583,7 @@ export default function Register({ companies }: RegisterProps) {
                 </form>
 
                 <p className="mt-8 text-center text-xs leading-6 text-slate-400">
-                    Klinik Sagraha Husada · MEIDAC Patient Portal
+                    Klinik Klinika Medika Utama · MEIDAC Patient Portal
                 </p>
             </div>
         </PatientLayout>
@@ -573,7 +597,7 @@ function RegisterBanner() {
             <p className="text-xs font-bold tracking-[0.2em] text-[#83D8D4]">MEIDAC PATIENT PORTAL</p>
             <h1 className="mt-3 text-3xl font-bold tracking-tight sm:text-4xl">Registrasi Pasien</h1>
             <p className="mt-3 max-w-2xl text-sm leading-7 text-blue-100">
-                Lengkapi data diri Anda untuk membuat akun MEIDAC Patient Portal Klinik Sagraha Husada. Pastikan
+                Lengkapi data diri Anda untuk membuat akun MEIDAC Patient Portal Klinik Klinika Medika Utama. Pastikan
                 informasi yang dimasukkan sesuai dengan identitas Anda.
             </p>
             <div className="mt-6 h-1 w-16 rounded-full bg-[#35C2B5]" />

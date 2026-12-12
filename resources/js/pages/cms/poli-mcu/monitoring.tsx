@@ -1,23 +1,21 @@
-import { Link, useForm, usePoll } from '@inertiajs/react';
-import { AlertTriangle, Check, X } from 'lucide-react';
-import { useMemo, useState, type FormEvent } from 'react';
+import { Link, usePoll } from '@inertiajs/react';
+import { AlertTriangle } from 'lucide-react';
+import { useMemo, useState } from 'react';
 
 import { EmptyState, FitBadge, ProgressBar, QueueNumber, Segmented, StatCard } from '@/components/cms/clinic-ui';
 import { Panel } from '@/components/cms/ui';
-import FormField from '@/components/form/form-field';
-import { inputClass } from '@/components/form/input-styles';
 import CmsLayout from '@/layouts/cms-layout';
 import { buttonClass } from '@/lib/cms';
-import { durationSince, flagLabels, stationStatusLabels } from '@/lib/clinic';
+import { durationSince, stationStatusLabels } from '@/lib/clinic';
 import { cn } from '@/lib/utils';
-import type { ResultFlag, StationInfo, StationStatus, Visit, VisitStation } from '@/types/clinic';
+import type { StationInfo, Visit, VisitStation } from '@/types/clinic';
 import { Activity, ShieldCheck, Users } from 'lucide-react';
 
 type MonitoringProps = {
     visits: Visit[];
     stations: StationInfo[];
     readyCount: number;
-    /** Hanya Poli MCU (dan Super User) yang mencatat hasil stasiun; role lain hanya memantau. */
+    /** Poli MCU (dan Super User) bisa membuka halaman pemeriksaan dari kolom dokter. Monitoring hanya untuk memantau. */
     canRecord: boolean;
 };
 
@@ -26,16 +24,15 @@ const REFRESH_INTERVAL_MS = 5000;
 
 type Filter = 'RUNNING' | 'READY' | 'DONE' | 'ALL';
 
-const isComplete = (visit: Visit) => (visit.stations ?? []).length > 0 && (visit.stations ?? []).every((station) => station.status === 'DONE');
+const isComplete = (visit: Visit) => (visit.stations ?? []).length > 0 && (visit.stations ?? []).every((station) => station.status === 'DONE' || station.status === 'NOT_PERFORMED');
 
 /**
  * Monitoring stasiun: posisi setiap peserta MCU hari ini.
- * Diperbarui otomatis tiap 5 detik. Poli MCU dapat klik sel untuk mencatat hasil stasiun
- * (sementara, sampai role unit Lab/Radiologi/dll. dibuat).
+ * Diperbarui otomatis tiap 5 detik. Hanya untuk memantau: status stasiun berubah dari dasbor
+ * masing-masing unit (tombol panggil/mulai dan simpan hasil).
  */
 export default function Monitoring({ visits, stations, readyCount, canRecord }: MonitoringProps) {
     const [filter, setFilter] = useState<Filter>('RUNNING');
-    const [editing, setEditing] = useState<{ visit: Visit; station: VisitStation } | null>(null);
 
     usePoll(REFRESH_INTERVAL_MS, { only: ['visits', 'stations', 'readyCount'] });
 
@@ -87,7 +84,6 @@ export default function Monitoring({ visits, stations, readyCount, canRecord }: 
                 </p>
             )}
 
-            {canRecord && editing && <StationEditor key={editing.station.id} visit={editing.visit} station={editing.station} onClose={() => setEditing(null)} />}
 
             <Panel>
                 <div className="mb-4 flex flex-wrap items-center gap-3">
@@ -102,10 +98,12 @@ export default function Monitoring({ visits, stations, readyCount, canRecord }: 
                         ]}
                     />
                     <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-500 sm:ml-auto">
-                        <span className="flex items-center gap-1.5 whitespace-nowrap"><i className="h-3 w-3 shrink-0 rounded bg-emerald-500" />Selesai</span>
-                        <span className="flex items-center gap-1.5 whitespace-nowrap"><i className="h-3 w-3 shrink-0 rounded bg-amber-400" />Diperiksa</span>
-                        <span className="flex items-center gap-1.5 whitespace-nowrap"><i className="h-3 w-3 shrink-0 rounded bg-sky-300" />Menunggu bacaan dokter</span>
-                        <span className="flex items-center gap-1.5 whitespace-nowrap"><i className="h-3 w-3 shrink-0 rounded bg-slate-200" />Menunggu</span>
+                        {LEGEND.map((entry) => (
+                            <span key={entry.label} className="flex items-center gap-1.5 whitespace-nowrap">
+                                <i className={cn('h-3 w-3 shrink-0 rounded', entry.className)} />
+                                {entry.label}
+                            </span>
+                        ))}
                     </div>
                 </div>
 
@@ -149,22 +147,13 @@ export default function Monitoring({ visits, stations, readyCount, canRecord }: 
                                             return (
                                                 <td key={info.code} className="px-2 py-2 text-center">
                                                     {station ? (
-                                                        <button
-                                                            type="button"
-                                                            disabled={!canRecord}
-                                                            onClick={() => setEditing({ visit, station })}
+                                                        <span
                                                             title={`${station.label}: ${stationStatusLabels[station.status]}${station.result ? ` — ${station.result}` : ''}`}
                                                             className={cn(
                                                                 'mx-auto flex h-7 w-7 items-center justify-center rounded-md transition',
-                                                                canRecord ? 'hover:ring-2 hover:ring-primary/40' : 'cursor-default',
-                                                                station.status === 'DONE' && (station.flag === 'CRITICAL' ? 'bg-red-500 text-white' : station.flag === 'ATTENTION' ? 'bg-amber-500 text-white' : 'bg-emerald-500 text-white'),
-                                                                station.status === 'IN_PROGRESS' && 'bg-amber-200',
-                                                                station.status === 'AWAITING_READING' && 'bg-sky-300',
-                                                                station.status === 'WAITING' && 'bg-slate-200',
+                                                                stationCellClass(station),
                                                             )}
-                                                        >
-                                                            {station.status === 'DONE' && <Check size={14} />}
-                                                        </button>
+                                                        />
                                                     ) : (
                                                         <span className="text-slate-300">—</span>
                                                     )}
@@ -222,92 +211,58 @@ function DoctorCell({ visit, station, canRecord }: { visit: Visit; station: Visi
         return <span className="text-slate-300">—</span>;
     }
 
-    const className = cn(
-        'mx-auto flex h-7 w-7 items-center justify-center rounded-md transition',
-        station.status === 'DONE' && (station.flag === 'CRITICAL' ? 'bg-red-500 text-white' : station.flag === 'ATTENTION' ? 'bg-amber-500 text-white' : 'bg-emerald-500 text-white'),
-        station.status === 'IN_PROGRESS' && 'bg-amber-200',
-        station.status === 'WAITING' && 'bg-slate-200',
-    );
+    const className = cn('mx-auto flex h-7 w-7 items-center justify-center rounded-md transition', stationCellClass(station));
     const doctorName = station.recordedBy ?? station.performedBy ?? null;
     const title = `Pemeriksaan fisik: ${stationStatusLabels[station.status]}${doctorName ? ` · ${doctorName}` : ''}${station.result ? ` — ${station.result}` : ''}`;
-    const icon = station.status === 'DONE' && <Check size={14} />;
 
     return (
         <div className="flex flex-col items-center gap-1">
             {canRecord ? (
-                <Link href={`/cms/poli-mcu/pemeriksaan/${visit.id}`} title={title} className={cn(className, 'hover:ring-2 hover:ring-primary/40')}>
-                    {icon}
-                </Link>
+                <Link href={`/cms/poli-mcu/pemeriksaan/${visit.id}`} title={title} className={cn(className, 'hover:ring-2 hover:ring-primary/40')} />
             ) : (
-                <span title={title} className={className}>
-                    {icon}
-                </span>
+                <span title={title} className={className} />
             )}
             <span className={cn('max-w-32 truncate text-[11px] leading-tight', doctorName ? 'text-slate-600' : 'text-slate-400')}>{doctorName ?? 'Belum ada dokter'}</span>
         </div>
     );
 }
 
-/** Catat status & ringkasan hasil satu stasiun. */
-function StationEditor({ visit, station, onClose }: { visit: Visit; station: VisitStation; onClose: () => void }) {
-    const form = useForm({
-        status: station.status as StationStatus,
-        result: station.result ?? '',
-        flag: (station.flag ?? 'NORMAL') as ResultFlag,
-    });
+type CellState = Pick<VisitStation, 'status'>;
 
-    function handleSubmit(event: FormEvent<HTMLFormElement>) {
-        event.preventDefault();
-        form.patch(`/cms/poli-mcu/monitoring/stasiun/${station.id}`, { preserveScroll: true, onSuccess: onClose });
+/**
+ * Status monitoring disederhanakan menjadi empat (detail status asli tetap terlihat saat kursor diarahkan ke kotak):
+ * Selesai · Sedang diperiksa · Belum dibaca (hasil belum dibaca dokter / sampel lab belum diisi) · Menunggu.
+ */
+function simpleStatus(station: CellState): 'DONE' | 'ACTIVE' | 'UNREAD' | 'WAITING' {
+    switch (station.status) {
+        case 'DONE':
+        case 'NOT_PERFORMED':
+            return 'DONE';
+        case 'CALLED':
+        case 'IN_PROGRESS':
+            return 'ACTIVE';
+        case 'AWAITING_READING':
+        case 'SAMPLE_TAKEN':
+            return 'UNREAD';
+        default:
+            return 'WAITING';
     }
-
-    return (
-        <form onSubmit={handleSubmit} className="mb-6">
-            <Panel
-                title={`${station.label} · ${visit.patient.name}`}
-                actions={
-                    <button type="button" onClick={onClose} className="rounded-lg p-1 text-slate-400 hover:text-navy" aria-label="Tutup">
-                        <X size={18} />
-                    </button>
-                }
-            >
-                <p className="-mt-2 mb-4 text-xs text-slate-500">
-                    Unit {station.unit}. Hasil lengkap nantinya diisi oleh role unit terkait; di sini cukup ringkasan untuk resume.
-                </p>
-                <div className="grid gap-5 md:grid-cols-[auto_1fr]">
-                    <FormField id="status" label="Status" error={form.errors.status}>
-                        <Segmented
-                            value={form.data.status}
-                            onChange={(value) => form.setData('status', value)}
-                            options={(['WAITING', 'IN_PROGRESS', 'DONE'] as StationStatus[]).map((value) => ({ value, label: stationStatusLabels[value] }))}
-                        />
-                    </FormField>
-                    {form.data.status === 'DONE' && (
-                        <FormField id="flag" label="Penanda hasil" error={form.errors.flag}>
-                            <Segmented
-                                value={form.data.flag}
-                                onChange={(value) => form.setData('flag', value)}
-                                options={(['NORMAL', 'ATTENTION', 'CRITICAL'] as ResultFlag[]).map((value) => ({ value, label: flagLabels[value] }))}
-                            />
-                        </FormField>
-                    )}
-                </div>
-                {form.data.status === 'DONE' && (
-                    <div className="mt-5">
-                        <FormField id="result" label="Ringkasan hasil" error={form.errors.result}>
-                            <input id="result" value={form.data.result} onChange={(event) => form.setData('result', event.target.value)} placeholder="mis. Takik 4 kHz telinga kiri 45 dB — NIHL ringan" className={inputClass(form.errors.result)} />
-                        </FormField>
-                    </div>
-                )}
-                <div className="mt-5 flex gap-3">
-                    <button type="submit" disabled={form.processing} className={buttonClass.primary}>
-                        Simpan
-                    </button>
-                    <button type="button" onClick={onClose} className={buttonClass.secondary}>
-                        Batal
-                    </button>
-                </div>
-            </Panel>
-        </form>
-    );
 }
+
+const SIMPLE_CLASSES = {
+    DONE: 'bg-emerald-500',
+    ACTIVE: 'bg-amber-400',
+    UNREAD: 'bg-sky-300',
+    WAITING: 'bg-slate-200',
+} as const;
+
+function stationCellClass(station: CellState): string {
+    return SIMPLE_CLASSES[simpleStatus(station)];
+}
+
+const LEGEND: { label: string; className: string }[] = [
+    { label: 'Selesai', className: SIMPLE_CLASSES.DONE },
+    { label: 'Sedang diperiksa', className: SIMPLE_CLASSES.ACTIVE },
+    { label: 'Belum dibaca', className: SIMPLE_CLASSES.UNREAD },
+    { label: 'Menunggu', className: SIMPLE_CLASSES.WAITING },
+];

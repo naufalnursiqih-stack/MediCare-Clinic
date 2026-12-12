@@ -14,19 +14,29 @@ type CompanyIndexProps = {
 };
 
 export default function CompanyIndex({ companies, filters }: CompanyIndexProps) {
-    const isManager = canManage(usePage().props.auth.cms?.role);
+    const role = usePage().props.auth.cms?.role;
+    const isManager = canManage(role);
+    // FO-5: FO boleh menambah perusahaan; status & perubahan tetap Super User.
+    const isSuperUser = role === 'SUPER_ADMIN';
 
     return (
         <CmsLayout
             title="Perusahaan"
             description="Perusahaan mitra, status kerja sama, dan paket MCU perusahaan"
             actions={
-                isManager && (
-                    <Link href="/cms/companies/create" className={buttonClass.primary}>
-                        <Plus size={17} />
-                        Tambah Perusahaan
-                    </Link>
-                )
+                <>
+                    {isSuperUser && (
+                        <Link href="/cms/perusahaan-terhapus" className={buttonClass.secondary}>
+                            Perusahaan terhapus
+                        </Link>
+                    )}
+                    {isManager && (
+                        <Link href="/cms/companies/create" className={buttonClass.primary}>
+                            <Plus size={17} />
+                            Tambah Perusahaan
+                        </Link>
+                    )}
+                </>
             }
         >
             <Panel>
@@ -58,6 +68,7 @@ export default function CompanyIndex({ companies, filters }: CompanyIndexProps) 
                     rows={companies.items}
                     rowKey={(row) => row.id}
                     columns={[
+                        { label: 'ID', render: (row) => <span className="font-mono text-xs text-slate-500">{row.id}</span> },
                         { label: 'Kode', render: (row) => <span className="font-mono text-xs">{row.code}</span> },
                         {
                             label: 'Nama',
@@ -73,7 +84,7 @@ export default function CompanyIndex({ companies, filters }: CompanyIndexProps) 
                         {
                             label: 'Status',
                             render: (row) => (
-                                <StatusSelect url={`/cms/companies/${row.id}/status`} value={row.status ?? 'ACTIVE'} options={['ACTIVE', 'INACTIVE', 'EXPIRED']} disabled={!isManager} />
+                                <StatusSelect url={`/cms/companies/${row.id}/status`} value={row.status ?? 'ACTIVE'} options={['ACTIVE', 'INACTIVE', 'EXPIRED']} disabled={!isSuperUser} />
                             ),
                         },
                         { label: '', render: (row) => <RowLink href={`/cms/companies/${row.id}`}>Detail</RowLink> },

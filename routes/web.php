@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\ArrivalController;
 use App\Http\Controllers\Auth\PatientLoginController;
 use App\Http\Controllers\Auth\PatientRegisterController;
 use App\Http\Controllers\Cms;
@@ -9,8 +10,10 @@ use App\Http\Controllers\Cms\PoliMcu;
 use App\Http\Controllers\Cms\PoliUmum;
 use App\Http\Controllers\Cms\Units;
 use App\Http\Controllers\ConsentController;
+use App\Http\Controllers\CronController;
 use App\Http\Controllers\PatientProfileController;
 use App\Http\Controllers\QueueController;
+use App\Http\Controllers\QueueDisplayController;
 use App\Http\Controllers\ServiceController;
 use App\Http\Controllers\VisitController;
 use App\Http\Middleware\MarkNavigationSeen;
@@ -23,6 +26,9 @@ use Illuminate\Support\Facades\Route;
 */
 
 Route::inertia('/', 'home')->name('home');
+
+// Tugas terjadwal dari Vercel Cron (dilindungi CRON_SECRET).
+Route::get('/cron/kunjungan-kedaluwarsa', [CronController::class, 'expireVisits'])->name('cron.expire-visits');
 
 // Informasi layanan
 Route::get('/mcu', [ServiceController::class, 'mcu'])->name('services.mcu');
@@ -48,12 +54,23 @@ Route::middleware('api.auth:patient')->group(function () {
 
     Route::get('/consent', [ConsentController::class, 'index'])->name('consent.index');
     Route::post('/consent', [ConsentController::class, 'store'])->name('consent.store');
+    Route::post('/consent/tanya', [ConsentController::class, 'question'])->name('consent.question');
+    // Kode dokumen dari Master Consent (huruf kecil, angka, tanda hubung).
     Route::get('/consent/{document}', [ConsentController::class, 'show'])
-        ->whereIn('document', ['mcu', 'hiv', 'narkoba', 'umum'])
+        ->where('document', '[a-z0-9-]+')
         ->name('consent.show');
 
+    Route::post('/kunjungan/batal', [VisitController::class, 'cancel'])->name('visit.cancel');
+
     Route::get('/antrian', QueueController::class)->name('queue');
+
+    // Kedatangan: QR harian di meja klinik → tombol "Saya sudah tiba" → nomor antrean.
+    Route::get('/tiba', [ArrivalController::class, 'scan'])->name('arrival.scan');
+    Route::post('/tiba', [ArrivalController::class, 'store'])->middleware('throttle:20,1')->name('arrival.store');
 });
+
+// Layar TV antrean di ruang tunggu (opsional ?kunci= bila QUEUE_DISPLAY_KEY diisi).
+Route::get('/layar-antrean', QueueDisplayController::class)->name('queue-display');
 
 /*
 |--------------------------------------------------------------------------
@@ -76,10 +93,15 @@ Route::prefix('cms')->name('cms.')->group(function () {
 
         // Data pasien dipakai semua role (Front Office mendaftarkan, Poli MCU melihat riwayat).
         Route::middleware('staff.role:front_office,poli_mcu')->group(function () {
-            Route::resource('patients', Cms\PatientController::class)->except(['destroy']);
+            // Pasien baru didaftarkan lewat /register (form yang sama dengan portal pasien).
+            Route::resource('patients', Cms\PatientController::class)->except(['destroy', 'create', 'store']);
             Route::post('patients/{patient}/foto', [Cms\PatientPhotoController::class, 'store'])->whereNumber('patient')->name('patients.photo');
             Route::get('kunjungan/{visit}/slip', [FrontOffice\QueueController::class, 'slip'])->name('visits.slip');
             Route::get('poli-mcu/sertifikat/{visit}', [PoliMcu\ResumeController::class, 'certificate'])->name('poli-mcu.certificate');
+            // Laporan MCU lengkap (resume, pemeriksaan, hasil unit, persetujuan) siap cetak / simpan PDF.
+            Route::get('poli-mcu/laporan/{visit}', [PoliMcu\McuReportController::class, 'show'])->name('poli-mcu.report');
+            // Hasil MCU hanya diserahkan ke perusahaan: tandai sudah diserahkan.
+            Route::post('poli-mcu/sertifikat/{visit}/diserahkan', [PoliMcu\ResumeController::class, 'handOver'])->name('poli-mcu.certificate.hand-over');
 
             // Daftar kontrol pasien di beranda semua role.
             Route::get('kontrol/pasien', [Cms\ControlScheduleController::class, 'patients'])->name('controls.patients');
@@ -88,7 +110,7 @@ Route::prefix('cms')->name('cms.')->group(function () {
             Route::delete('kontrol/{schedule}', [Cms\ControlScheduleController::class, 'destroy'])->whereNumber('schedule')->name('controls.destroy');
         });
 
-        // Monitoring stasiun bisa dilihat semua role; mencatat hasil stasiun tetap khusus Poli MCU.
+        // Monitoring stasiun hanya untuk memantau dan bisa dilihat semua role; hasil diisi di dasbor unit.
         Route::get('poli-mcu/monitoring', [PoliMcu\MonitoringController::class, 'index'])
             ->middleware('staff.role:front_office,poli_mcu,finance,nakes_penunjang,dokter_pembaca')
             ->name('poli-mcu.monitoring');
@@ -104,9 +126,23 @@ Route::prefix('cms')->name('cms.')->group(function () {
             Route::post('pendaftaran', [FrontOffice\RegistrationController::class, 'store'])->name('registration.store');
             Route::post('pendaftaran/{visit}/verifikasi', [FrontOffice\RegistrationController::class, 'verify'])->name('registration.verify');
 
+            // Consent di meja FO: tanda tangan di layar FO, kembalikan ke pasien, atau batalkan kunjungan.
+            Route::get('kunjungan/{visit}/consent', [FrontOffice\ConsentController::class, 'show'])->name('consent');
+            Route::post('kunjungan/{visit}/consent', [FrontOffice\ConsentController::class, 'store'])->name('consent.store');
+            Route::post('kunjungan/{visit}/consent/kembalikan', [FrontOffice\ConsentController::class, 'returnToPatient'])->name('consent.return');
+            Route::post('kunjungan/{visit}/batal', [FrontOffice\ConsentController::class, 'cancel'])->name('visits.cancel');
+            Route::patch('kunjungan/{visit}/consent/{document}/resume', [FrontOffice\ConsentController::class, 'forward'])
+                ->where('document', '[a-z0-9-]+')
+                ->name('consent.forward');
+
+            // Kedatangan pasien: QR harian & tandai hadir manual.
+            Route::get('qr-kedatangan', [FrontOffice\ArrivalController::class, 'qr'])->name('arrival.qr');
+            Route::post('kunjungan/{visit}/hadir', [FrontOffice\ArrivalController::class, 'store'])->name('arrival.store');
+
             Route::get('antrian', [FrontOffice\QueueController::class, 'index'])->name('queue');
             Route::get('antrian/{visit}/antropometri', [FrontOffice\AnthropometryController::class, 'edit'])->name('anthropometry.edit');
             Route::put('antrian/{visit}/antropometri', [FrontOffice\AnthropometryController::class, 'update'])->name('anthropometry.update');
+            Route::post('antrian/{visit}/panggil-vital', [FrontOffice\AnthropometryController::class, 'call'])->name('anthropometry.call');
 
             Route::get('rombongan/template', [FrontOffice\BatchController::class, 'template'])->name('batches.template');
             Route::resource('rombongan', FrontOffice\BatchController::class)
@@ -125,6 +161,7 @@ Route::prefix('cms')->name('cms.')->group(function () {
         Route::prefix('front-office')->name('front-office.')->middleware('staff.role:front_office,finance')->group(function () {
             Route::get('billing/pasien', [FrontOffice\PatientBillingController::class, 'index'])->name('billing.patients.index');
             Route::patch('billing/pasien/{visit}/penanggung', [FrontOffice\PatientBillingController::class, 'switchPayer'])->name('billing.patients.payer');
+            Route::patch('billing/pasien/{visit}/perusahaan', [FrontOffice\PatientBillingController::class, 'assignCompany'])->name('billing.patients.company');
             Route::patch('billing/pasien/{visit}/lunas', [FrontOffice\PatientBillingController::class, 'markPaid'])->name('billing.patients.paid');
             Route::get('billing/pasien/{visit}/kwitansi', [FrontOffice\PatientBillingController::class, 'receipt'])->name('billing.patients.receipt');
 
@@ -135,6 +172,7 @@ Route::prefix('cms')->name('cms.')->group(function () {
             Route::middleware('staff.role:finance')->group(function () {
                 Route::post('billing', [FrontOffice\BillingController::class, 'store'])->name('billing.store');
                 Route::patch('billing/{invoice}/lunas', [FrontOffice\BillingController::class, 'markPaid'])->name('billing.paid');
+                Route::delete('billing/{invoice}', [FrontOffice\BillingController::class, 'destroy'])->name('billing.destroy');
             });
         });
 
@@ -163,12 +201,14 @@ Route::prefix('cms')->name('cms.')->group(function () {
             Route::get('/', PoliMcu\HomeController::class)->name('home');
 
             Route::get('pemeriksaan/{visit?}', [PoliMcu\ExaminationController::class, 'show'])->name('examination');
+            Route::post('pemeriksaan/{visit}/mulai', [PoliMcu\ExaminationController::class, 'start'])->name('examination.start');
             Route::put('pemeriksaan/{visit}', [PoliMcu\ExaminationController::class, 'update'])->name('examination.update');
 
-            Route::patch('monitoring/stasiun/{station}', [PoliMcu\MonitoringController::class, 'update'])->name('monitoring.update');
-
+            // Riwayat MCU: peserta yang sudah diperiksa (semua tanggal), dibuka kembali untuk revisi.
+            Route::get('riwayat', PoliMcu\HistoryController::class)->name('history');
             Route::get('resume/{visit?}', [PoliMcu\ResumeController::class, 'show'])->name('resume');
             Route::post('resume/{visit}', [PoliMcu\ResumeController::class, 'store'])->name('resume.store');
+            Route::post('resume/{visit}/tinjau', [PoliMcu\ResumeController::class, 'confirmReview'])->name('resume.review');
         });
 
         /*
@@ -177,6 +217,7 @@ Route::prefix('cms')->name('cms.')->group(function () {
         Route::prefix('poli-umum')->name('poli-umum.')->middleware('staff.role:poli_mcu')->group(function () {
             Route::get('/', PoliUmum\HomeController::class)->name('home');
             Route::get('pemeriksaan/{visit}', [PoliUmum\ConsultationController::class, 'show'])->name('consultation');
+            Route::post('pemeriksaan/{visit}/mulai', [PoliUmum\ConsultationController::class, 'start'])->name('consultation.start');
             Route::put('pemeriksaan/{visit}', [PoliUmum\ConsultationController::class, 'update'])->name('consultation.update');
         });
 
@@ -187,7 +228,13 @@ Route::prefix('cms')->name('cms.')->group(function () {
         Route::prefix('unit')->name('units.')->group(function () {
             Route::middleware('staff.role:nakes_penunjang')->group(function () {
                 Route::get('nakes', [Units\NurseController::class, 'index'])->name('nurse');
+                // Antrean dinamis: panggil (dicadangkan), mulai, tidak hadir → akhir antrean, tidak dilakukan.
+                Route::post('nakes/panggil-berikutnya', [Units\NurseController::class, 'callNext'])->name('nurse.call-next');
+                Route::post('nakes/{station}/panggil', [Units\NurseController::class, 'call'])->whereNumber('station')->name('nurse.call');
                 Route::post('nakes/{station}/mulai', [Units\NurseController::class, 'start'])->whereNumber('station')->name('nurse.start');
+                Route::post('nakes/{station}/sampel', [Units\NurseController::class, 'takeSample'])->whereNumber('station')->name('nurse.sample');
+                Route::post('nakes/{station}/lewati', [Units\NurseController::class, 'skip'])->whereNumber('station')->name('nurse.skip');
+                Route::post('nakes/{station}/tidak-dilakukan', [Units\NurseController::class, 'notPerformed'])->whereNumber('station')->name('nurse.not-performed');
                 Route::get('nakes/{station}', [Units\NurseController::class, 'show'])->whereNumber('station')->name('nurse.show');
                 Route::put('nakes/{station}', [Units\NurseController::class, 'update'])->whereNumber('station')->name('nurse.update');
                 Route::post('nakes/{station}/file', [Units\AttachmentController::class, 'store'])->whereNumber('station')->name('attachments.store');
@@ -207,6 +254,17 @@ Route::prefix('cms')->name('cms.')->group(function () {
         });
 
         /*
+        | FO-5: Front Office boleh menambah perusahaan dan membuat paket baru (agar tidak menunggu Super User).
+        | Mengubah, menghapus, status, dan harga kontrak tetap Super User / Finance.
+        */
+        Route::middleware('staff.role:front_office')->group(function () {
+            Route::resource('mcu-packages', Cms\McuPackageController::class)
+                ->parameters(['mcu-packages' => 'package'])
+                ->only(['index', 'create', 'store', 'show']);
+            Route::resource('companies', Cms\CompanyController::class)->only(['index', 'create', 'store', 'show']);
+        });
+
+        /*
         | Super User: data master & pengaturan.
         */
         Route::middleware('staff.role:super_user')->group(function () {
@@ -217,14 +275,35 @@ Route::prefix('cms')->name('cms.')->group(function () {
             Route::patch('examinations/{examination}/status', [Cms\ExaminationController::class, 'updateStatus'])
                 ->name('examinations.status');
 
+            // Melihat & membuat paket dibuka untuk Front Office (FO-5, di grup Front Office).
             Route::resource('mcu-packages', Cms\McuPackageController::class)
-                ->parameters(['mcu-packages' => 'package']);
+                ->parameters(['mcu-packages' => 'package'])
+                ->except(['index', 'create', 'store', 'show']);
             Route::put('mcu-packages/{package}/examinations', [Cms\McuPackageController::class, 'syncExaminations'])
                 ->name('mcu-packages.examinations');
             Route::patch('mcu-packages/{package}/status', [Cms\McuPackageController::class, 'updateStatus'])
                 ->name('mcu-packages.status');
 
-            Route::resource('companies', Cms\CompanyController::class)->except(['destroy']);
+            // Master Consent: isi dokumen persetujuan, berversi. {consent} = kode dokumen.
+            Route::get('consent', [Cms\ConsentTemplateController::class, 'index'])->name('consents.index');
+            Route::get('consent/tambah', [Cms\ConsentTemplateController::class, 'create'])->name('consents.create');
+            Route::post('consent', [Cms\ConsentTemplateController::class, 'store'])->name('consents.store');
+            Route::get('consent/{consent}/ubah', [Cms\ConsentTemplateController::class, 'edit'])->where('consent', '[a-z0-9-]+')->name('consents.edit');
+            Route::put('consent/{consent}', [Cms\ConsentTemplateController::class, 'update'])->where('consent', '[a-z0-9-]+')->name('consents.update');
+            Route::patch('consent/{consent}/status', [Cms\ConsentTemplateController::class, 'updateStatus'])->where('consent', '[a-z0-9-]+')->name('consents.status');
+
+            // Sampah Pasien: sembunyikan, pulihkan, atau hapus permanen riwayat kunjungan & transaksi.
+            Route::get('sampah-pasien', [Cms\PatientTrashController::class, 'index'])->name('patients.trash');
+            Route::post('sampah-pasien/lepas-nik', [Cms\PatientTrashController::class, 'releaseNiks'])->name('patients.trash.release-niks');
+            Route::post('patients/{patient}/sampah', [Cms\PatientTrashController::class, 'store'])->whereNumber('patient')->name('patients.trash.store');
+            Route::post('sampah-pasien/{patient}/pulihkan', [Cms\PatientTrashController::class, 'restore'])->whereNumber('patient')->name('patients.trash.restore');
+            Route::delete('sampah-pasien/{patient}', [Cms\PatientTrashController::class, 'destroy'])->whereNumber('patient')->name('patients.trash.destroy');
+
+            // Melihat & menambah perusahaan dibuka untuk Front Office (FO-5, di grup Front Office).
+            // Perusahaan terhapus: rapikan pasien yang masih terhubung (backend belum bisa hapus perusahaan).
+            Route::get('perusahaan-terhapus', [Cms\ArchivedCompanyController::class, 'index'])->name('companies.archived');
+            Route::post('perusahaan-terhapus/{company}/rapikan', [Cms\ArchivedCompanyController::class, 'tidy'])->whereNumber('company')->name('companies.archived.tidy');
+            Route::resource('companies', Cms\CompanyController::class)->except(['index', 'create', 'store', 'show']);
             Route::patch('companies/{company}/status', [Cms\CompanyController::class, 'updateStatus'])
                 ->name('companies.status');
             Route::put('companies/{company}/mcu-packages', [Cms\CompanyController::class, 'syncPackages'])

@@ -10,6 +10,7 @@ use App\Enums\VisitStatus;
 use App\Models\ClinicSetting;
 use App\Models\McuPackageAddon;
 use App\Models\PatientVisit;
+use App\Services\Clinic\VisitConsents;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -20,7 +21,7 @@ use Illuminate\Validation\ValidationException;
  * - MCU: nomor antrean M-, paket MCU + harga kontrak, tambahan treadmill, antropometri, dan rute stasiun.
  * - Pelayanan Umum: nomor antrean U-, keluhan, tarif konsultasi, antropometri, lalu diarahkan ke Poli Umum.
  *
- * @phpstan-type VisitData array{purpose?: string|null, complaint?: string|null, mcu_type?: string|null, mcu_package_id?: int|string|null, work_area?: string|null, include_treadmill?: bool|null, measurements?: array<string, mixed>|null, measured_by?: string|null}
+ * @phpstan-type VisitData array{purpose?: string|null, complaint?: string|null, mcu_type?: string|null, mcu_package_id?: int|string|null, work_area?: string|null, include_treadmill?: bool|null, measurements?: array<string, mixed>|null, measured_by?: string|null, examination_ids?: array<int, int>|null, examination_tree?: array<int, array<string, mixed>>, custom_price?: float|int|string|null, price_change_reason?: string|null}
  */
 class VisitRegistrar
 {
@@ -30,7 +31,7 @@ class VisitRegistrar
     ) {}
 
     /**
-     * Treadmill otomatis dicentang untuk peserta berumur 30 tahun ke atas (lihat config/clinic.php).
+     * Treadmill otomatis dicentang untuk peserta berumur 40 tahun ke atas (lihat config/clinic.php).
      */
     public static function suggestsTreadmill(Carbon|string|null $birthDate): bool
     {
@@ -50,6 +51,8 @@ class VisitRegistrar
     public function register(array $snapshot, array $data, string $source): PatientVisit
     {
         return DB::transaction(function () use ($snapshot, $data, $source) {
+            $this->guardAgainstDoubleSubmit($snapshot['patient_id'] ?? null, (bool) ($snapshot['is_self_pay'] ?? false), $data);
+
             $visit = new PatientVisit([
                 ...$snapshot,
                 'source' => $source,
@@ -59,6 +62,33 @@ class VisitRegistrar
 
             return $this->complete($visit, $data);
         });
+    }
+
+    /**
+     * Tombol Simpan yang tertekan dua kali (jaringan lambat) tidak boleh membuat dua kunjungan.
+     * Pendaftaran yang memang berbeda (paket lain, atau paket pribadi bayar sendiri) tetap bisa.
+     *
+     * @param  VisitData  $data
+     */
+    private function guardAgainstDoubleSubmit(mixed $patientId, bool $isSelfPay, array $data): void
+    {
+        if ($patientId === null) {
+            return;
+        }
+
+        $isDuplicate = PatientVisit::query()
+            ->where('patient_id', (int) $patientId)
+            ->whereDate('visit_date', today())
+            ->where('purpose', (string) ($data['purpose'] ?? VisitPurpose::Mcu->value))
+            ->when(! empty($data['mcu_package_id']), fn ($query) => $query->where('mcu_package_id', (int) $data['mcu_package_id']))
+            ->when($isSelfPay, fn ($query) => $query->where('is_self_pay', true), fn ($query) => $query->where(fn ($inner) => $inner->whereNull('is_self_pay')->orWhere('is_self_pay', false)))
+            ->where('created_at', '>=', now()->subSeconds(15))
+            ->lockForUpdate()
+            ->exists();
+
+        if ($isDuplicate) {
+            throw ValidationException::withMessages(['patient_id' => 'Pendaftaran yang sama baru saja disimpan. Periksa daftar antrean sebelum mendaftar ulang.']);
+        }
     }
 
     /**
@@ -92,16 +122,30 @@ class VisitRegistrar
         }
 
         $this->applyPackage($visit, $data);
-        $stations = $this->packages->stationsFor((int) $visit->mcu_package_id);
+
+        // FO-4: isi pemeriksaan kunjungan ini (paket, atau centang yang disesuaikan FO) disalin ke kunjungan.
+        $list = $this->packages->visitExaminationList(
+            (int) $visit->mcu_package_id,
+            isset($data['examination_ids']) && is_array($data['examination_ids']) ? $data['examination_ids'] : null,
+            $visit->gender,
+            $data['examination_tree'] ?? [],
+        );
+        $visit->examinations = $list['examinations'];
+        $visit->examination_changes = $list['changes'];
+        $stations = $this->packages->stationsForExaminations($list['examinations'], (int) $visit->mcu_package_id);
+        $this->applyCustomPrice($visit, $data);
         $addonPrices = McuPackageAddon::pricesFor((int) $visit->mcu_package_id);
         $this->applyTreadmill($visit, $data['include_treadmill'] ?? null, $stations, $addonPrices['treadmill']);
         // Visus bagian dari isi paket (tanpa biaya tambahan); stasiunnya sudah ada di rute paket.
         $visit->includes_visus = in_array(McuStation::Eye, $stations, true);
         $visit->visus_price = null;
 
+        $visit->arrived_at ??= now();
         $visit->assignQueueNumber();
         $visit->save();
         $this->createStations($visit, $stations);
+        // FO-2: consent yang sudah ditandatangani (portal) diteruskan ke resume sesuai isi pemeriksaan.
+        app(VisitConsents::class)->applyForwardingDefaults($visit);
 
         if (! empty($data['measurements'])) {
             $this->anthropometry->record($visit, $data['measurements'], $data['measured_by'] ?? null);
@@ -133,6 +177,7 @@ class VisitRegistrar
             'visus_price' => null,
         ]);
 
+        $visit->arrived_at ??= now();
         $visit->assignQueueNumber();
         $visit->save();
         $visit->stations()->delete();
@@ -164,6 +209,32 @@ class VisitRegistrar
         $visit->mcu_package_id = $package['id'];
         $visit->mcu_package_name = $package['name'];
         $visit->package_price = (string) $package['price'];
+    }
+
+    /**
+     * FO-4: harga paket untuk kunjungan ini bisa diubah manual oleh FO (persetujuan manajemen lisan).
+     * Alasan wajib dan tampil di invoice; harga paket asli tetap tersimpan.
+     *
+     * @param  VisitData  $data
+     */
+    private function applyCustomPrice(PatientVisit $visit, array $data): void
+    {
+        $custom = $data['custom_price'] ?? null;
+
+        if ($custom === null || $custom === '' || (float) $custom === (float) $visit->package_price) {
+            $visit->original_package_price = null;
+            $visit->price_change_reason = null;
+
+            return;
+        }
+
+        if (blank($data['price_change_reason'] ?? null)) {
+            throw ValidationException::withMessages(['price_change_reason' => 'Isi alasan perubahan harga (tampil di invoice).']);
+        }
+
+        $visit->original_package_price = $visit->package_price;
+        $visit->package_price = (string) $custom;
+        $visit->price_change_reason = trim((string) $data['price_change_reason']);
     }
 
     /**

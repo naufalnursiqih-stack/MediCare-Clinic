@@ -9,16 +9,20 @@ import { cn } from '@/lib/utils';
  * Hilang otomatis setelah beberapa detik atau saat ditutup.
  */
 export default function FlashMessage() {
-    const { flash } = usePage();
+    const { flash, props } = usePage();
+    // Penolakan aksi antrean (mis. pasien sedang di unit lain) dikirim sebagai error validasi "station".
+    const stationError = (props.errors as Record<string, string | undefined> | undefined)?.station;
     const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
     useEffect(() => {
-        if (flash.error) {
+        if (stationError) {
+            setMessage({ type: 'error', text: stationError });
+        } else if (flash.error) {
             setMessage({ type: 'error', text: flash.error });
         } else if (flash.success) {
             setMessage({ type: 'success', text: flash.success });
         }
-    }, [flash]);
+    }, [flash, stationError]);
 
     useEffect(() => {
         if (!message) return;

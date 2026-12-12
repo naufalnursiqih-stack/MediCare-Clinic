@@ -2,20 +2,19 @@ import { Head, Link } from '@inertiajs/react';
 import type { ReactNode } from 'react';
 
 import BackLink from '@/components/back-link';
-import { findConsentDocument } from '@/data/consent-documents';
 import ConsentLayout from '@/layouts/consent-layout';
 import PatientLayout from '@/layouts/patient-layout';
 import { withVisitId } from '@/lib/utils';
-import type { ConsentDocumentKey } from '@/types';
+import type { ConsentDocumentContent } from '@/types';
 
 type ConsentDocumentPageProps = {
-    document: ConsentDocumentKey;
+    /** Versi dokumen yang berlaku dari Master Consent. */
+    document: ConsentDocumentContent;
     visitId: string | null;
 };
 
-/** Halaman baca dokumen persetujuan: `/consent/mcu`, `/consent/hiv`, `/consent/narkoba`, `/consent/umum`. */
-export default function ConsentDocumentPage({ document: documentKey, visitId }: ConsentDocumentPageProps) {
-    const document = findConsentDocument(documentKey);
+/** Halaman baca dokumen persetujuan: `/consent/{kode}` (mcu, hiv, narkoba, umum, pelepasan, ...). */
+export default function ConsentDocumentPage({ document, visitId }: ConsentDocumentPageProps) {
     const backUrl = withVisitId('/consent', visitId);
 
     return (
@@ -66,9 +65,12 @@ export default function ConsentDocumentPage({ document: documentKey, visitId }: 
                         </p>
                     )}
 
-                    <div className="mt-8 rounded-xl bg-blue-50 p-4">
-                        <p className="text-sm leading-6 text-ink">{document.note}</p>
-                    </div>
+                    {document.note && (
+                        <div className="mt-8 rounded-xl bg-blue-50 p-4">
+                            <p className="text-sm leading-6 text-ink">{document.note}</p>
+                        </div>
+                    )}
+                    <p className="mt-4 text-right text-xs text-slate-400">Versi dokumen {document.version}</p>
                 </article>
 
                 <div className="mt-6 flex justify-end">
@@ -76,7 +78,7 @@ export default function ConsentDocumentPage({ document: documentKey, visitId }: 
                         href={backUrl}
                         className="inline-flex items-center justify-center rounded-xl bg-ink px-6 py-3 text-sm font-semibold text-white transition hover:bg-ink-dark"
                     >
-                        Kembali dan tentukan pilihan
+                        Kembali ke halaman persetujuan
                     </Link>
                 </div>
             </div>

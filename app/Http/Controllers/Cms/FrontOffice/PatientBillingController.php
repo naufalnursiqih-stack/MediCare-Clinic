@@ -6,8 +6,10 @@ use App\Enums\InvoiceStatus;
 use App\Enums\PaymentMethod;
 use App\Enums\VisitStatus;
 use App\Http\Controllers\Controller;
+use App\Models\ArchivedCompany;
 use App\Models\PatientVisit;
 use App\Services\Mcu\McuPackageCatalog;
+use App\Services\Meidac\MeidacApi;
 use App\Support\ApiSession;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\RedirectResponse;
@@ -27,7 +29,7 @@ use Inertia\Response;
  */
 class PatientBillingController extends Controller
 {
-    public function index(Request $request): Response
+    public function index(Request $request, MeidacApi $api): Response
     {
         $period = $this->period($request);
         $start = Carbon::createFromFormat('Y-m-d', $period.'-01')->startOfDay();
@@ -61,6 +63,10 @@ class PatientBillingController extends Controller
             'unpaid' => $unpaid->values()->map($present),
             'paid' => $paid->sortByDesc('paid_at')->values()->map($present),
             'companyBilled' => $companyBilled->map(fn (PatientVisit $visit) => $this->present($visit, collect())),
+            // Perusahaan terdaftar untuk memindahkan tagihan pasien perusahaan yang dulu belum terdaftar (FO-1).
+            'companies' => Inertia::defer(fn () => collect(ArchivedCompany::withoutArchived(rescue(fn () => $api->cachedGet('companies', ['status' => 'ACTIVE', 'limit' => 100])->array(), [], false)))
+                ->map(fn (array $company) => ['id' => (int) $company['id'], 'name' => (string) ($company['name'] ?? '-')])
+                ->values()),
         ]);
     }
 
@@ -126,6 +132,38 @@ class PatientBillingController extends Controller
         Inertia::flash('success', $isSelfPay
             ? "{$visit->patient_name} dialihkan ke bayar sendiri di kasir."
             : "{$visit->patient_name} dialihkan ke invoice {$visit->company_name}.");
+
+        return back();
+    }
+
+    /**
+     * FO-1: kunjungan pasien yang perusahaannya dulu belum terdaftar (tagihan sementara ke pasien)
+     * dipindahkan ke tagihan perusahaan yang sekarang sudah terdaftar. Harga kunjungan tidak berubah.
+     */
+    public function assignCompany(Request $request, PatientVisit $visit, MeidacApi $api): RedirectResponse
+    {
+        $data = $request->validate(['company_id' => ['required', 'integer']], ['company_id.required' => 'Pilih perusahaan.']);
+
+        $company = rescue(fn () => $api->get("companies/{$data['company_id']}")->array(), null, false);
+
+        if (! is_array($company) || ArchivedCompany::isArchived((int) $data['company_id'])) {
+            throw ValidationException::withMessages(['company_id' => 'Perusahaan tidak ditemukan.']);
+        }
+
+        DB::transaction(function () use ($visit, $company) {
+            $locked = PatientVisit::query()->lockForUpdate()->findOrFail($visit->id);
+
+            if ($locked->company_id !== null || $locked->isPaid() || $locked->company_invoice_id !== null) {
+                throw ValidationException::withMessages(['company_id' => 'Tagihan ini tidak bisa dipindahkan: sudah terkait perusahaan, sudah dibayar, atau sudah masuk invoice.']);
+            }
+
+            $locked->company_id = (int) $company['id'];
+            $locked->company_name = (string) ($company['name'] ?? $locked->company_name);
+            $locked->is_self_pay = false;
+            $locked->save();
+        });
+
+        Inertia::flash('success', "Tagihan {$visit->patient_name} dipindahkan ke {$company['name']}.");
 
         return back();
     }
@@ -208,6 +246,11 @@ class PatientBillingController extends Controller
             'payer' => $visit->isBilledToCompany() ? 'COMPANY' : 'PATIENT',
             'companyName' => $visit->company_name,
             'canSwitchPayer' => $visit->canSwitchPayer(),
+            // FO-1: pasien perusahaan belum terdaftar (tagihan sementara ke pasien) bisa dipindah ke perusahaan.
+            'canAssignCompany' => $visit->company_id === null
+                && in_array($visit->status, VisitStatus::queued(), true)
+                && ! $visit->isPaid()
+                && $visit->company_invoice_id === null,
             'invoiceNumber' => $visit->isBilledToCompany() ? $visit->invoice?->number : null,
             'invoiceStatus' => $visit->isBilledToCompany() ? match (true) {
                 $visit->invoice === null => $visit->status === VisitStatus::Done ? 'Menunggu invoice terbit' : 'Ditagihkan setelah kunjungan selesai',

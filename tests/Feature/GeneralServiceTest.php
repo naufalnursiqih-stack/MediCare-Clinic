@@ -20,7 +20,7 @@ class GeneralServiceTest extends TestCase
 
     private const API = 'https://meidac-api.test/api/v1';
 
-    private const SIGNATURE = 'data:image/png;base64,iVBORw0KGgo=';
+    private const SIGNATURE = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAACXBIWXMAAA7EAAAOxAGVKw4bAAAAC0lEQVQImWNgQAYAAA4AAbGa6gYAAAAASUVORK5CYII=';
 
     protected function setUp(): void
     {
@@ -40,7 +40,7 @@ class GeneralServiceTest extends TestCase
         ]);
     }
 
-    public function test_patient_chooses_general_service_and_gets_a_general_queue_number_after_general_consent(): void
+    public function test_patient_chooses_general_service_and_gets_a_general_queue_number_after_consent(): void
     {
         $this->withPatientSession()->post('/tujuan', ['purpose' => 'GENERAL', 'skip_photo' => true]);
 
@@ -49,21 +49,25 @@ class GeneralServiceTest extends TestCase
 
         $this->withPatientSession()
             ->get('/consent?visitId='.$visit->id)
-            ->assertInertia(fn (Assert $page) => $page->component('consent/index')->where('purpose', 'GENERAL')->where('documents', ['umum']));
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('consent/index')
+                ->where('purpose', 'GENERAL')
+                ->where('documents', fn ($documents) => collect($documents)->pluck('key')->all() === ['umum', 'pelepasan']));
 
         // Dokumen MCU (HIV, narkoba) tidak berlaku untuk Pelayanan Umum.
         $this->withPatientSession()
-            ->post('/consent', ['visitId' => $visit->id, 'decisions' => ['mcu' => 'AGREE', 'umum' => 'AGREE'], 'signature' => self::SIGNATURE])
-            ->assertSessionHasErrors('decisions');
+            ->post('/consent', ['visitId' => $visit->id, 'agreements' => ['mcu' => true, 'umum' => true, 'pelepasan' => true], 'signature' => self::SIGNATURE])
+            ->assertSessionHasErrors('agreements');
 
         $this->withPatientSession()
-            ->post('/consent', ['visitId' => $visit->id, 'decisions' => ['umum' => 'AGREE'], 'signature' => self::SIGNATURE])
+            ->post('/consent', ['visitId' => $visit->id, 'agreements' => ['umum' => true, 'pelepasan' => true], 'signature' => self::SIGNATURE])
             ->assertRedirect('/antrian?visitId='.$visit->id);
 
         $visit->refresh();
+        // Pasien perorangan langsung mendapat nomor antrean setelah persetujuan (QR kedatangan hanya untuk rombongan).
         $this->assertSame('U-001', $visit->queue_number);
         $this->assertSame(VisitStatus::WaitingRegistration, $visit->status);
-        $this->assertSame(['umum'], $visit->consents->pluck('document')->all());
+        $this->assertEqualsCanonicalizing(['umum', 'pelepasan'], $visit->consents->pluck('document')->all());
     }
 
     public function test_general_and_mcu_queue_numbers_are_counted_separately(): void
@@ -89,7 +93,7 @@ class GeneralServiceTest extends TestCase
         $response = $this->asStaff('REGISTRATION')->post('/cms/front-office/pendaftaran', $this->generalRegistration());
 
         $visit = PatientVisit::sole();
-        $response->assertRedirect("/cms/kunjungan/{$visit->id}/slip");
+        $response->assertRedirect("/cms/front-office/kunjungan/{$visit->id}/consent");
 
         $this->assertSame(VisitPurpose::General, $visit->purpose);
         $this->assertSame('U-001', $visit->queue_number);
@@ -163,6 +167,10 @@ class GeneralServiceTest extends TestCase
                 ->component('cms/poli-umum/consultation')
                 ->where('consultation.complaint', 'Demam dan batuk sejak 3 hari')
                 ->where('measurements.systolic', 145));
+
+        // Membuka halaman tidak mengubah status; dokter menekan "Mulai periksa".
+        $this->assertSame(VisitStatus::Waiting, $visit->fresh()->status);
+        $this->asStaff('DOCTOR')->post("/cms/poli-umum/pemeriksaan/{$visit->id}/mulai")->assertRedirect("/cms/poli-umum/pemeriksaan/{$visit->id}");
         $this->assertSame(VisitStatus::InProgress, $visit->fresh()->status);
 
         $this->asStaff('DOCTOR')

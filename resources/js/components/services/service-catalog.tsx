@@ -28,7 +28,7 @@ export default function ServiceCatalog({
             <BackLink href="/">Kembali ke Beranda</BackLink>
 
             <div className="mt-8 max-w-3xl">
-                <p className="text-sm font-semibold tracking-wide text-[#36A9A5]">KLINIK SAGRAHA HUSADA</p>
+                <p className="text-sm font-semibold tracking-wide text-[#36A9A5]">KLINIK KLINIKA MEDIKA UTAMA</p>
 
                 <h1 className="mt-3 text-3xl font-bold tracking-tight text-navy sm:text-4xl">{title}</h1>
 

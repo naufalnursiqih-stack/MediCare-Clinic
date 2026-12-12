@@ -23,6 +23,9 @@ declare module '@inertiajs/core' {
             registration?: {
                 message: string;
                 verificationUrl: string | null;
+                name?: string;
+                /** Didaftarkan petugas FO: lanjut ke Pendaftaran FO dengan pasien ini. */
+                frontOfficeUrl?: string | null;
             };
             /** Baris file rombongan yang dilewati saat impor. */
             skippedRows?: { row: number; nik: string; name: string; reason: string }[];

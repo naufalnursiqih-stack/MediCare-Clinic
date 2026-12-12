@@ -38,10 +38,13 @@ export function QueueNumber({ value, purpose = 'MCU' }: { value: string | null; 
 
 const statusColors: Record<VisitStatus, string> = {
     WAITING_CONSENT: 'bg-slate-100 text-slate-600',
+    CONSENT_QUESTION: 'bg-amber-50 text-amber-800',
     WAITING_REGISTRATION: 'bg-sky-50 text-sky-700',
     WAITING: 'bg-slate-100 text-slate-600',
     IN_PROGRESS: 'bg-amber-50 text-amber-700',
     DONE: 'bg-emerald-50 text-emerald-700',
+    CANCELLED: 'bg-red-50 text-red-700',
+    EXPIRED: 'bg-slate-100 text-slate-500',
 };
 
 export function VisitStatusBadge({ status, label }: { status: VisitStatus; label: string }) {

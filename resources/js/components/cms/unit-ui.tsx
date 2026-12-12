@@ -1,17 +1,21 @@
 import { Link } from '@inertiajs/react';
-import { FileText, ImageIcon } from 'lucide-react';
+import { FileText, History, ImageIcon } from 'lucide-react';
 
 import { QueueNumber } from '@/components/cms/clinic-ui';
+import type { PatientIdentity } from '@/components/cms/identity-gate';
 import { genderLabel, stationStatusLabels } from '@/lib/clinic';
-import { cn } from '@/lib/utils';
+import { cn, formatDateTime } from '@/lib/utils';
 import type { StationStatus } from '@/types/clinic';
-import type { StationAttachment, UnitWorkItem } from '@/types/units';
+import type { StationAttachment, StationRevisionRow, UnitWorkItem } from '@/types/units';
 
 const statusColors: Record<StationStatus, string> = {
     WAITING: 'bg-slate-100 text-slate-600',
+    CALLED: 'bg-violet-50 text-violet-700',
     IN_PROGRESS: 'bg-amber-50 text-amber-700',
+    SAMPLE_TAKEN: 'bg-teal-50 text-teal-700',
     AWAITING_READING: 'bg-sky-50 text-sky-700',
     DONE: 'bg-emerald-50 text-emerald-700',
+    NOT_PERFORMED: 'bg-red-50 text-red-700',
 };
 
 export function StationStatusBadge({ status }: { status: StationStatus }) {
@@ -47,6 +51,21 @@ export function UnitTabs({ baseUrl, units, selected, count }: { baseUrl: string;
     );
 }
 
+/** Identitas pasien untuk konfirmasi sebelum unit memproses. */
+export function unitIdentity(item: UnitWorkItem, photo?: string | null): PatientIdentity {
+    return {
+        name: item.visit.patientName,
+        medicalRecordNumber: item.visit.medicalRecordNumber,
+        nik: item.visit.nik ?? null,
+        birthDate: item.visit.birthDate ?? null,
+        age: item.visit.age,
+        gender: item.visit.gender,
+        companyName: item.visit.companyName,
+        queueNumber: item.visit.queueNumber,
+        photo,
+    };
+}
+
 /** Identitas pasien di kepala halaman kerja unit. */
 export function PatientStrip({ item }: { item: UnitWorkItem }) {
     const visit = item.visit;
@@ -72,7 +91,10 @@ export function PatientStrip({ item }: { item: UnitWorkItem }) {
             </div>
             <div className="mt-3 flex items-center justify-between gap-3 border-t border-slate-100 pt-3 sm:mt-0 sm:border-0 sm:pt-0">
                 <div className="min-w-0 text-xs sm:text-right">
-                    <p className="font-semibold text-navy">{item.label}</p>
+                    <p className="font-semibold text-navy">
+                        {item.label}
+                        {item.documentNumber && <span className="ml-2 font-mono text-xs text-slate-500">{item.documentNumber}</span>}
+                    </p>
                     <p className="truncate text-slate-500">{visit.packageName ?? '-'}</p>
                 </div>
                 <StationStatusBadge status={item.status} />
@@ -129,4 +151,32 @@ export async function shrinkImage(file: File, maxSide = 2000): Promise<File> {
     const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.85));
 
     return blob ? new File([blob], file.name.replace(/\.\w+$/, '.jpg'), { type: 'image/jpeg' }) : file;
+}
+
+/** Riwayat revisi hasil: siapa, kapan, alasan, dan hasil sebelum direvisi. */
+export function RevisionHistory({ revisions }: { revisions: StationRevisionRow[] }) {
+    if (revisions.length === 0) return null;
+
+    return (
+        <section className="mt-6 rounded-2xl border border-line bg-white p-4 sm:p-5">
+            <h2 className="mb-3 flex items-center gap-2 text-sm font-bold text-navy">
+                <History size={16} />
+                Riwayat revisi ({revisions.length})
+            </h2>
+            <ul className="space-y-3 text-sm">
+                {revisions.map((revision) => (
+                    <li key={revision.id} className="border-l-2 border-amber-300 pl-3">
+                        <p className="font-semibold text-navy">
+                            {revision.station ? `${revision.station} · ` : ''}
+                            {revision.reason}
+                        </p>
+                        <p className="text-xs text-slate-500">
+                            {revision.role === 'DOCTOR' ? 'Dokter' : 'Nakes'} {revision.revisedBy ?? '-'} · {formatDateTime(revision.revisedAt)}
+                        </p>
+                        {revision.previousResult && <p className="mt-1 text-xs text-slate-500">Sebelumnya: {revision.previousResult}</p>}
+                    </li>
+                ))}
+            </ul>
+        </section>
+    );
 }

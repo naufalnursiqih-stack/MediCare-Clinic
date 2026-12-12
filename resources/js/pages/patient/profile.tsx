@@ -9,11 +9,23 @@ import { inputClass } from '@/components/form/input-styles';
 import PatientLayout from '@/layouts/patient-layout';
 import { formatLongDate, withVisitId } from '@/lib/utils';
 import type { Patient } from '@/types/api';
+import type { VisitStatus } from '@/types/clinic';
+
+const statusLabels: Record<VisitStatus, string> = {
+    WAITING_CONSENT: 'Menunggu persetujuan',
+    CONSENT_QUESTION: 'Perlu penjelasan consent',
+    WAITING_REGISTRATION: 'Menunggu verifikasi',
+    WAITING: 'Menunggu',
+    IN_PROGRESS: 'Diperiksa',
+    DONE: 'Selesai',
+    CANCELLED: 'Dibatalkan',
+    EXPIRED: 'Kedaluwarsa',
+};
 
 type Visit = {
     id: string;
     purpose: 'MCU' | 'GENERAL';
-    status: 'WAITING_CONSENT' | 'WAITING_REGISTRATION';
+    status: VisitStatus;
     visit_date: string;
     queue_number: string | null;
 };
@@ -167,7 +179,9 @@ export default function Profile({ profile, visits, photo, companies }: ProfilePr
                                                 {visit.purpose === 'MCU' ? 'Medical Check Up' : 'Pelayanan Umum'}
                                                 {visit.queue_number && ` · ${visit.queue_number}`}
                                             </p>
-                                            <p className="text-xs text-slate-500">{formatLongDate(visit.visit_date)}</p>
+                                            <p className="text-xs text-slate-500">
+                                                {formatLongDate(visit.visit_date)} · {statusLabels[visit.status] ?? visit.status}
+                                            </p>
                                         </div>
                                         <Link
                                             href={withVisitId(isWaitingConsent ? '/consent' : '/antrian', visit.id)}

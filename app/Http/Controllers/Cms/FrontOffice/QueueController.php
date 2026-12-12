@@ -22,7 +22,8 @@ class QueueController extends Controller
 {
     public function index(Request $request): Response
     {
-        $date = Carbon::parse($request->query('date', today()->toDateString()));
+        // Tanggal tidak valid kembali ke hari ini (bukan error server).
+        $date = rescue(fn () => Carbon::createFromFormat('!Y-m-d', (string) $request->query('date', today()->toDateString())), today(), false) ?: today();
         $purpose = VisitPurpose::tryFrom((string) $request->query('purpose'));
 
         $allVisits = PatientVisit::query()

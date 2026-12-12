@@ -2,6 +2,9 @@
 
 namespace App\Http\Controllers\Cms;
 
+use App\Models\ArchivedCompany;
+use App\Models\PatientLoginIdentity;
+use App\Models\TrashedPatient;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
@@ -22,61 +25,21 @@ class PatientController extends CmsController
     {
         $filters = $this->filters($request, ['search', 'companyId', 'page']);
 
+        // Pasien di Sampah disembunyikan. Tanpa sampah: halaman dari backend apa adanya.
+        // Dengan sampah: semua halaman diambil lalu dipotong di sini, agar halaman 1 tidak kosong
+        // hanya karena 15 pasien terbarunya ada di Sampah.
+        $page = TrashedPatient::query()->exists()
+            ? $this->visiblePatientsPage($filters)
+            : $this->api->get('cms/patients', [...$filters, 'limit' => self::PER_PAGE])->paginated();
+
+        // Pasien yang terlihat di CMS bisa login portal dengan NIK / No. HP.
+        PatientLoginIdentity::rememberMany($page['items'] ?? []);
+
         return Inertia::render('cms/patients/index', [
-            'patients' => $this->api->get('cms/patients', [...$filters, 'limit' => self::PER_PAGE])->paginated(),
+            'patients' => $page,
             'filters' => $filters,
             'companies' => Inertia::defer(fn () => $this->companyOptions()),
         ]);
-    }
-
-    public function create(): Response
-    {
-        return Inertia::render('cms/patients/form', [
-            'patient' => null,
-            'companies' => $this->companyOptions(),
-        ]);
-    }
-
-    /**
-     * POST /api/v1/cms/patients
-     */
-    public function store(Request $request): RedirectResponse
-    {
-        $data = $request->validate([
-            'fullName' => ['required', 'string', 'min:3'],
-            'nik' => ['required', 'digits:16'],
-            'birthPlace' => ['required', 'string'],
-            'birthDate' => ['required', 'date', 'before_or_equal:today'],
-            'gender' => ['required', 'in:L,P'],
-            'nationality' => ['nullable', 'string'],
-            'address' => ['required', 'string'],
-            'provinceId' => ['required', 'string'],
-            'provinceName' => ['required', 'string'],
-            'regencyId' => ['required', 'string'],
-            'regencyName' => ['required', 'string'],
-            'districtId' => ['required', 'string'],
-            'districtName' => ['required', 'string'],
-            'villageId' => ['required', 'string'],
-            'villageName' => ['required', 'string'],
-            'phone' => ['required', 'string'],
-            ...$this->companyRules(),
-            'position' => ['nullable', 'string'],
-            'createAccount' => ['boolean'],
-            'email' => ['required_if_accepted:createAccount', 'nullable', 'email'],
-            'password' => ['required_if_accepted:createAccount', 'nullable', 'string', 'min:8'],
-        ]);
-
-        $response = $this->api->post('cms/patients', [
-            ...collect($data)->except(['companySelection', 'companyNameOther'])->all(),
-            ...$this->companyPayload($data),
-            'nationality' => $data['nationality'] ?? 'Indonesia',
-            'createAccount' => (bool) ($data['createAccount'] ?? false),
-        ]);
-
-        Inertia::flash('success', $response->message ?: 'Pasien berhasil ditambahkan.');
-        $id = $response->array()['id'] ?? null;
-
-        return $id ? to_route('cms.patients.show', $id) : to_route('cms.patients.index');
     }
 
     /**
@@ -84,16 +47,25 @@ class PatientController extends CmsController
      */
     public function show(int $patient): Response
     {
+        abort_if(TrashedPatient::isTrashed($patient), 404, 'Pasien ini ada di Sampah Pasien.');
+
+        $record = $this->api->get("cms/patients/{$patient}")->array();
+        PatientLoginIdentity::rememberPatient($record);
+
         return Inertia::render('cms/patients/show', [
-            'patient' => $this->api->get("cms/patients/{$patient}")->array(),
+            'patient' => $record,
         ]);
     }
 
-    public function edit(int $patient): Response
+    public function edit(Request $request, int $patient): Response
     {
+        abort_if(TrashedPatient::isTrashed($patient), 404, 'Pasien ini ada di Sampah Pasien.');
+
         return Inertia::render('cms/patients/form', [
             'patient' => $this->api->get("cms/patients/{$patient}")->array(),
             'companies' => $this->companyOptions(),
+            // FO-1: dibuka dari Pendaftaran FO → setelah disimpan kembali ke pendaftaran pasien ini.
+            'returnTo' => $request->query('kembali') === 'pendaftaran' ? 'pendaftaran' : null,
         ]);
     }
 
@@ -116,7 +88,15 @@ class PatientController extends CmsController
             ...$this->companyPayload($data),
         ]);
 
+        // NIK / No. HP baru langsung bisa dipakai login portal.
+        PatientLoginIdentity::remember(null, $data['nik'], $data['phone'], $patient);
+        PatientLoginIdentity::rememberPatient($response->array());
+
         Inertia::flash('success', $response->message ?: 'Data pasien diperbarui.');
+
+        if ($request->input('returnTo') === 'pendaftaran') {
+            return to_route('cms.front-office.registration', ['patient' => $patient]);
+        }
 
         return to_route('cms.patients.show', $patient);
     }
@@ -128,7 +108,34 @@ class PatientController extends CmsController
      */
     private function companyOptions(): array
     {
-        return rescue(fn () => $this->api->cachedGet('companies', ['limit' => 100, 'status' => 'ACTIVE'])->array(), [], false);
+        return ArchivedCompany::withoutArchived(rescue(fn () => $this->api->cachedGet('companies', ['limit' => 100, 'status' => 'ACTIVE'])->array(), [], false));
+    }
+
+    /**
+     * Satu halaman daftar pasien tanpa pasien di Sampah.
+     *
+     * @param  array<string, mixed>  $filters
+     * @return array{items: array<int, array<string, mixed>>, meta: array{page: int, limit: int, total: int, totalPages: int}}
+     */
+    private function visiblePatientsPage(array $filters): array
+    {
+        $all = [];
+        $backendPage = 1;
+
+        do {
+            $response = $this->api->get('cms/patients', [...$filters, 'page' => $backendPage, 'limit' => 100])->paginated();
+            $all = [...$all, ...TrashedPatient::withoutTrashed($response['items'])];
+            $backendPage++;
+        } while ($backendPage <= $response['meta']['totalPages'] && $backendPage <= 50);
+
+        $total = count($all);
+        $totalPages = max(1, (int) ceil($total / self::PER_PAGE));
+        $page = min(max(1, (int) ($filters['page'] ?? 1)), $totalPages);
+
+        return [
+            'items' => array_slice($all, ($page - 1) * self::PER_PAGE, self::PER_PAGE),
+            'meta' => ['page' => $page, 'limit' => self::PER_PAGE, 'total' => $total, 'totalPages' => $totalPages],
+        ];
     }
 
     /**

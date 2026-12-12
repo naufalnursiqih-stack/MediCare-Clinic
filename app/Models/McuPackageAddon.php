@@ -93,10 +93,22 @@ class McuPackageAddon extends Model
      *
      * @return array<int, int>
      */
+    /**
+     * Paket khusus milik perusahaan ini (diatur di form paket).
+     *
+     * @return array<int, int>
+     */
+    public static function packageIdsOwnedBy(int $companyId): array
+    {
+        return self::query()->where('owner_company_id', $companyId)->pluck('mcu_package_id')->map(fn ($id) => (int) $id)->all();
+    }
+
     public static function packageIdsOwnedByOthers(?int $companyId): array
     {
         return self::query()
             ->whereNotNull('owner_company_id')
+            // Pemilik yang sudah dihapus tidak lagi mengunci paketnya.
+            ->whereNotIn('owner_company_id', ArchivedCompany::companyIds())
             ->when($companyId !== null, fn ($query) => $query->where('owner_company_id', '!=', $companyId))
             ->pluck('mcu_package_id')
             ->map(fn ($id) => (int) $id)
@@ -136,6 +148,7 @@ class McuPackageAddon extends Model
             'visusEnabled' => $addon->visus_enabled,
             'isGeneral' => $addon->is_general,
             'ownerCompanyId' => $addon->owner_company_id,
+            'ownerArchived' => $addon->owner_company_id !== null && ArchivedCompany::isArchived($addon->owner_company_id),
             'ownerCompanyName' => $addon->owner_company_name,
         ];
     }

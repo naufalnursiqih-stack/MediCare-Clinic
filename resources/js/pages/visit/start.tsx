@@ -1,10 +1,10 @@
-import { Head, router } from '@inertiajs/react';
+import { Head, Link, router } from '@inertiajs/react';
 import { AlertCircle, Camera, CheckCircle2, ChevronRight, ClipboardPlus, Clock, Info, UserRoundPlus, type LucideIcon } from 'lucide-react';
 import { useState } from 'react';
 
 import CameraCapture from '@/components/camera-capture';
 import PatientLayout from '@/layouts/patient-layout';
-import { cn } from '@/lib/utils';
+import { cn, formatLongDate } from '@/lib/utils';
 
 type PurposeOption = {
     value: 'MCU' | 'GENERAL';
@@ -43,13 +43,17 @@ type VisitStartProps = {
     photo: string | null;
     /** Foto diambil ulang setiap kunjungan; pilihan tujuan terbuka setelah berfoto hari ini. */
     photoTakenToday: boolean;
+    /** Kunjungan aktif hari ini (saat membuat kunjungan kedua dengan tujuan lain). */
+    openVisit?: { id: string; purpose: 'MCU' | 'GENERAL' } | null;
+    /** Kunjungan sebelumnya yang kedaluwarsa karena tidak diproses Front Office. */
+    expiredVisit?: { date: string; purpose: 'MCU' | 'GENERAL' } | null;
 };
 
 /**
  * Langkah 1: foto wajah dari kamera. Langkah 2: pilih tujuan kunjungan (MCU atau Pelayanan Umum).
  * Server membuat kunjungan sesuai tujuan (antrean M- / U-) lalu mengarahkan ke halaman persetujuan.
  */
-export default function VisitStartPage({ photo, photoTakenToday }: VisitStartProps) {
+export default function VisitStartPage({ photo, photoTakenToday, openVisit = null, expiredVisit = null }: VisitStartProps) {
     const [processingPurpose, setProcessingPurpose] = useState<PurposeOption['value'] | null>(null);
     const isProcessing = processingPurpose !== null;
     const [errorMessage, setErrorMessage] = useState('');
@@ -105,6 +109,23 @@ export default function VisitStartPage({ photo, photoTakenToday }: VisitStartPro
                     <h1 className="text-2xl font-bold tracking-tight text-ink sm:text-3xl">Tujuan Kunjungan</h1>
                     <p className="mt-2 text-sm text-slate-500">Ambil foto wajah, lalu pilih layanan kesehatan yang ingin Anda gunakan.</p>
                 </div>
+
+                {expiredVisit && !openVisit && (
+                    <p className="mb-5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+                        Kunjungan {expiredVisit.purpose === 'MCU' ? 'Medical Check Up' : 'Pelayanan Umum'} Anda tanggal {formatLongDate(expiredVisit.date)} sudah
+                        kedaluwarsa karena belum diproses Front Office. Pilih tujuan di bawah untuk mendaftar hari ini.
+                    </p>
+                )}
+                {openVisit && (
+                    <p className="mb-5 rounded-xl border border-blue-100 bg-blue-50 px-4 py-3 text-sm text-ink">
+                        Anda sudah punya kunjungan {openVisit.purpose === 'MCU' ? 'Medical Check Up' : 'Pelayanan Umum'} hari ini. Pilih tujuan lain untuk membuat
+                        kunjungan kedua, atau{' '}
+                        <Link href={`/antrian?visitId=${openVisit.id}`} className="font-semibold text-royal underline">
+                            kembali ke kunjungan tersebut
+                        </Link>
+                        .
+                    </p>
+                )}
 
                 <section className="mb-5 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
                     <StepTitle number={1} title="Foto wajah" done={photoTakenToday} />

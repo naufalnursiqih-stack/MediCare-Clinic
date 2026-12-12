@@ -94,7 +94,7 @@ export default function McuPackageForm({ package: mcuPackage, tree, addons, comp
                     />
                     <span className="text-sm">
                         <span className="block font-semibold text-navy">Treadmill</span>
-                        <span className="block text-xs text-slate-500">Uji latih jantung; disarankan otomatis untuk umur 30 tahun ke atas.</span>
+                        <span className="block text-xs text-slate-500">Uji latih jantung; disarankan otomatis untuk umur 40 tahun ke atas.</span>
                     </span>
                 </label>
                 {isEnabled && (

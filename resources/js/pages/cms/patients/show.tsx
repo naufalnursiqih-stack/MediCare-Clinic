@@ -1,5 +1,5 @@
-import { Link, usePage } from '@inertiajs/react';
-import { ClipboardCheck, Pencil } from 'lucide-react';
+import { Link, router, usePage } from '@inertiajs/react';
+import { ClipboardCheck, Pencil, Trash2 } from 'lucide-react';
 
 import { DetailList, Panel } from '@/components/cms/ui';
 import CmsLayout from '@/layouts/cms-layout';
@@ -35,6 +35,26 @@ export default function PatientShow({ patient }: PatientShowProps) {
                     <Link href="/cms/patients" className={buttonClass.secondary}>
                         Kembali
                     </Link>
+                    {staffRole === 'super_user' && (
+                        <button
+                            type="button"
+                            onClick={() => {
+                                const reason = window.prompt(
+                                    `Pindahkan ${patient.fullName ?? 'pasien ini'} ke Sampah?\n\nPasien disembunyikan dari daftar, pencarian, dan pendaftaran, dan bisa dipulihkan dari menu Sampah Pasien. Isi alasan (mis. data uji, pasien ganda):`,
+                                );
+
+                                if (reason && reason.trim().length >= 3) {
+                                    router.post(`/cms/patients/${patient.id}/sampah`, { reason: reason.trim() });
+                                } else if (reason !== null) {
+                                    window.alert('Alasan minimal 3 huruf.');
+                                }
+                            }}
+                            className={buttonClass.danger}
+                        >
+                            <Trash2 size={16} />
+                            Pindahkan ke Sampah
+                        </button>
+                    )}
                     {isManager && (
                         <Link href={`/cms/patients/${patient.id}/edit`} className={buttonClass.secondary}>
                             <Pencil size={16} />

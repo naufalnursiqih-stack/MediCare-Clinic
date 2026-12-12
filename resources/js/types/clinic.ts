@@ -6,8 +6,10 @@
 export type StaffRole = 'super_user' | 'front_office' | 'poli_mcu' | 'finance' | 'nakes_penunjang' | 'dokter_pembaca';
 
 export type VisitPurpose = 'MCU' | 'GENERAL' | 'CONTROL';
-export type VisitStatus = 'WAITING_CONSENT' | 'WAITING_REGISTRATION' | 'WAITING' | 'IN_PROGRESS' | 'DONE';
-export type StationStatus = 'WAITING' | 'IN_PROGRESS' | 'AWAITING_READING' | 'DONE';
+export type VisitStatus = 'WAITING_CONSENT' | 'CONSENT_QUESTION' | 'WAITING_REGISTRATION' | 'WAITING' | 'IN_PROGRESS' | 'DONE' | 'CANCELLED' | 'EXPIRED';
+export type PendingFollowUp = { station: string; reason: string | null; plan: 'SUSULAN' | 'RUJUKAN' };
+
+export type StationStatus = 'WAITING' | 'CALLED' | 'IN_PROGRESS' | 'SAMPLE_TAKEN' | 'AWAITING_READING' | 'DONE' | 'NOT_PERFORMED';
 
 /** Penempatan unit penunjang petugas yang login (Super User: semua unit). */
 export type UnitAccess = {
@@ -47,6 +49,11 @@ export type Visit = {
     statusLabel: string;
     visitDate: string;
     registeredAt: string | null;
+    /** Waktu pasien menekan "Saya sudah tiba" (QR kedatangan) atau ditandai hadir oleh FO. */
+    arrivedAt?: string | null;
+    /** Tanda vital & persetujuan menunggu dipanggil (didaftarkan tanpa tanda vital). */
+    intakePending?: boolean;
+    vitalsCalledAt?: string | null;
     patient: {
         id: number | null;
         name: string | null;
@@ -76,6 +83,7 @@ export type Visit = {
     hasMeasurements?: boolean;
     destinationPoli: string | null;
     complaint: string | null;
+    consentSigned?: boolean;
     progress?: number;
     stations?: VisitStation[];
     consultation?: {
@@ -109,8 +117,6 @@ export type PackageOption = {
     addons: { treadmill: number | null };
     /** Paket berisi pemeriksaan Visus (dicentang di checklist paket). */
     includesVisus: boolean;
-    /** Paket sudah berisi pemeriksaan Treadmill (tanpa biaya tambahan). */
-    includesTreadmill: boolean;
 };
 
 /** Pengaturan lokal per paket MCU: Treadmill (tambahan berbayar) & Visus (bagian checklist paket). */
@@ -123,6 +129,8 @@ export type PackageAddons = {
     /** Paket khusus milik satu perusahaan (tidak ditawarkan ke perusahaan lain / pasien perorangan). */
     ownerCompanyId: number | null;
     ownerCompanyName: string | null;
+    /** Perusahaan pemilik paket sudah dihapus. */
+    ownerArchived?: boolean;
 };
 
 export type Option = {

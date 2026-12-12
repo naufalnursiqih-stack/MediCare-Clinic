@@ -1,4 +1,4 @@
-import { Link, router, useForm } from '@inertiajs/react';
+import { Link, router, useForm, usePage } from '@inertiajs/react';
 import { Building2, CheckCircle2, Receipt, Users, Wallet } from 'lucide-react';
 import { useState } from 'react';
 
@@ -31,6 +31,8 @@ export type PatientBill = {
     companyName: string | null;
     /** Pasien terkait perusahaan yang belum dibayar/ditagihkan: penanggung masih bisa dialihkan. */
     canSwitchPayer: boolean;
+    /** Perusahaan pasien dulu belum terdaftar: tagihan bisa dipindah ke perusahaan (FO-1). */
+    canAssignCompany?: boolean;
     invoiceNumber: string | null;
     invoiceStatus: string | null;
     /** Kunjungan pasien yang sama di hari yang sama yang ditagihkan ke perusahaan (bukan tagihan kasir). */
@@ -131,6 +133,7 @@ const serviceColumn = {
             <p className="text-xs text-slate-500">{bill.details}</p>
             {bill.payer === 'PATIENT' && bill.companyName && (bill.canSwitchPayer || bill.paidAt) && <p className="text-xs font-semibold text-amber-700">Bayar sendiri, bukan tanggungan {bill.companyName}</p>}
             {bill.canSwitchPayer && <PayerSwitch bill={bill} />}
+            {bill.canAssignCompany && <AssignCompany bill={bill} />}
             {bill.companyCovered.length > 0 && <CompanyCoveredNote visits={bill.companyCovered} />}
         </>
     ),
@@ -164,6 +167,53 @@ function PayerSwitch({ bill }: { bill: PatientBill }) {
             {toCompany ? <Building2 size={12} /> : <Wallet size={12} />}
             Alihkan ke {target}
         </button>
+    );
+}
+
+/** FO-1: pindahkan tagihan sementara pasien ke perusahaan yang sekarang sudah terdaftar. Harga tidak berubah. */
+function AssignCompany({ bill }: { bill: PatientBill }) {
+    const companies = (usePage().props as { companies?: { id: number; name: string }[] }).companies ?? [];
+    const [open, setOpen] = useState(false);
+    const [companyId, setCompanyId] = useState('');
+
+    if (!open) {
+        return (
+            <button
+                type="button"
+                onClick={() => setOpen(true)}
+                className="mt-1.5 inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-600 hover:border-navy hover:text-navy"
+            >
+                <Building2 size={12} />
+                Pindahkan tagihan ke perusahaan
+            </button>
+        );
+    }
+
+    return (
+        <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+            <select value={companyId} onChange={(event) => setCompanyId(event.target.value)} className="rounded-lg border border-slate-200 px-2 py-1 text-xs">
+                <option value="">{companies.length ? 'Pilih perusahaan' : 'Memuat perusahaan...'}</option>
+                {companies.map((company) => (
+                    <option key={company.id} value={company.id}>
+                        {company.name}
+                    </option>
+                ))}
+            </select>
+            <button
+                type="button"
+                disabled={!companyId}
+                onClick={() =>
+                    window.confirm(`Pindahkan tagihan ${bill.patientName ?? 'pasien'} ke perusahaan ini? Harga tidak berubah.`) &&
+                    router.patch(`/cms/front-office/billing/pasien/${bill.id}/perusahaan`, { company_id: Number(companyId) }, { preserveScroll: true })
+                }
+                className="rounded-lg bg-navy px-2.5 py-1 text-xs font-semibold text-white disabled:opacity-50"
+            >
+                Pindahkan
+            </button>
+            <button type="button" onClick={() => setOpen(false)} className="text-xs text-slate-500">
+                Batal
+            </button>
+        </div>
     );
 }
 

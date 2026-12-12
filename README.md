@@ -1,6 +1,6 @@
-# MEIDAC — Portal Pasien & CMS Klinik Sagraha Husada
+# MEIDAC — Portal Pasien & CMS Klinik Klinika Medika Utama
 
-**MEIDAC** (*Medical Integration for Digital Administration and Care*) adalah aplikasi web untuk Klinik Sagraha Husada. Isinya dua bagian:
+**MEIDAC** (*Medical Integration for Digital Administration and Care*) adalah aplikasi web untuk Klinik Klinika Medika Utama. Isinya dua bagian:
 
 - **Portal Pasien**: pasien mendaftar, login, memilih tujuan kunjungan (**Medical Check Up** atau **Pelayanan Umum**), mengisi persetujuan dengan tanda tangan digital, lalu mendapat nomor antrean. Di halaman antrean, pasien bisa melihat hasil antropometri yang diisi Front Office secara langsung (realtime).
 - **CMS Petugas** (`/cms`), dibagi per role:
@@ -17,6 +17,7 @@ Data utama (pasien, perusahaan, paket MCU, pemeriksaan, akun) **disimpan di back
 
 ## Daftar Isi
 
+0. [Pembaruan 10 Desember 2026 — Hasil Audit & Diskusi](#pembaruan-10-desember-2026--hasil-audit--diskusi)
 0. [Pembaruan 6–9 Desember 2026 — Unit Penunjang, Billing Pasien & Finance](#pembaruan-69-desember-2026--unit-penunjang-billing-pasien--finance)
 0. [Pembaruan 5 Desember 2026 — Pelayanan Umum](#pembaruan-5-desember-2026--pelayanan-umum)
 0. [Pembaruan 4 Desember 2026](#pembaruan-4-desember-2026)
@@ -33,6 +34,76 @@ Data utama (pasien, perusahaan, paket MCU, pemeriksaan, akun) **disimpan di back
 11. [Catatan Penting](#catatan-penting)
 12. [Troubleshooting](#troubleshooting)
 13. [Deploy ke Vercel](#deploy-ke-vercel)
+
+---
+
+## Pembaruan 10 Desember 2026 — Hasil Audit & Diskusi
+
+Penerapan keputusan diskusi audit (dokumen "Audit MEIDAC — Keputusan A1 & Diskusi A2"). Dikerjakan bertahap; setiap tahap satu commit.
+
+**Wajib setelah menarik perubahan:** `composer install`, `php artisan migrate`, `npm install` (paket baru `qrcode.react`; `package-lock.json` perlu diperbarui), `npm run build`, lalu `php artisan test`.
+
+### Tahap 1 — Perbaikan bug & keamanan
+- Membuka halaman pemeriksaan (Poli MCU/Poli Umum) tidak lagi mengubah data; pemeriksaan dimulai dengan tombol **Mulai periksa**. Monitoring stasiun hanya untuk memantau.
+- Sertifikat tanpa masa berlaku (klinik tidak menetapkan; kewenangan perusahaan). Laboratorium 1 role (analis), Ishihara diisi dokter saat pemeriksaan fisik, hasil Visus otomatis masuk ke form dokter.
+- Penomoran terkunci (`document_counters`): antrean, kwitansi `KW/KMU/…`, invoice `INV/KMU/…`, sertifikat `MCU/KMU/…`. Pratinjau invoice tidak memakai nomor.
+- Cegah klik ganda (pendaftaran FO, resume). ID di URL divalidasi (UUID/angka). Cache API hanya untuk data master; sesi dicek ulang ke backend tiap 5 menit (akun nonaktif langsung keluar). Foto & tanda tangan divalidasi dan dikecilkan.
+
+### Tahap 2 — Consent & status kunjungan
+- **Master Consent** berversi (Super User, menu Master Consent). MCU wajib setuju semua dokumen; Pelayanan Umum memakai dokumen umum + pelepasan informasi. Hasil diserahkan ke perusahaan.
+- Tombol pasien **Saya belum setuju / ada pertanyaan** → FO menjelaskan, lalu tanda tangan di layar FO, kembalikan ke HP pasien, atau batalkan.
+- Status baru: Perlu penjelasan consent, Dibatalkan, Kedaluwarsa (kunjungan portal yang tidak disubmit FO sampai tengah malam; Vercel Cron `/cron/kunjungan-kedaluwarsa` dengan `CRON_SECRET`, cadangan `php artisan kunjungan:kedaluwarsa`).
+
+### Tahap 3 — Antrean dinamis
+- **Nomor antrean saat tiba.** Nomor diberikan saat pasien tiba di klinik, bukan saat mengisi consent:
+  - Pasien memindai **QR kedatangan harian** di meja FO, lalu menekan **Saya sudah tiba di klinik**. QR ada di Pendaftaran → QR kedatangan hari ini, dan berganti setiap hari.
+  - FO bisa menekan **Tandai hadir** untuk pasien tanpa HP.
+  - Consent yang ditandatangani di meja FO langsung memberi nomor.
+- **Alur di unit: Panggil → Mulai.**
+  - Pasien yang dipanggil dicadangkan 5 menit (`CALL_RESERVE_MINUTES`). Selama itu unit lain tidak bisa memanggilnya.
+  - **Tidak hadir** memindahkan pasien ke akhir antrean.
+  - **Panggil berikutnya** memilih pasien yang sedang tidak di unit lain, dengan mendahulukan yang datang lebih awal.
+- **Aturan urutan:**
+  - Sampel lab diambil lebih dulu.
+  - Ada jeda pemulihan 10 menit setelah treadmill.
+  - Treadmill didahulukan bila alatnya kosong.
+  - Petugas treadmill melihat peringatan bila tekanan darah tinggi.
+- **Tidak dilakukan.** Pemeriksaan yang tidak bisa dikerjakan dicatat dengan alasan dan rencana (susulan / rujukan / tidak ada).
+  - Selama hasil susulan/rujukan belum diisi unit, resume dan sertifikat bertanda **DRAF**.
+  - Hasil susulan tetap muncul di dasbor unit walau beda hari.
+- **Layar TV ruang tunggu** `/layar-antrean`:
+  - Menampilkan nomor saja, gaya papan bandara, dan diperbarui tiap 5 detik.
+  - Panggilan diumumkan dengan suara setelah tombol "Aktifkan suara" ditekan.
+  - Kunci opsional lewat `QUEUE_DISPLAY_KEY`.
+- **HP pasien** menampilkan banner "Anda dipanggil, silakan menuju …" disertai getar dan bunyi.
+- **Database:** `patient_visits.arrived_at`; `visit_stations.called_at`, `requeued_at`, `not_performed_reason`, `follow_up_plan`. Status stasiun baru: `CALLED`, `NOT_PERFORMED`.
+
+### Tahap 4 — Revisi hasil, penomoran & pemetaan unit
+- **Revisi per unit dengan alasan.** Setiap unit hanya merevisi pemeriksaannya sendiri:
+  - Nakes merevisi hasil/file. Hasil yang dibaca dokter dikirim ulang ke dokter pembaca.
+  - Dokter pembaca merevisi bacaan.
+  - Isi lama tersimpan di riwayat revisi.
+- **Revisi setelah sertifikat terbit.** Kunjungan masuk daftar **Perlu ditinjau ulang** di Resume Poli MCU, dan titik merah muncul di menu Resume. Dokter Poli MCU lalu memilih salah satu:
+  - **Kesimpulan tetap** — sertifikat tidak berubah.
+  - **Terbitkan revisi sertifikat** — wajib alasan. Sertifikat lama berstatus **DICABUT** dan nomor baru bersufiks `-R1`, `-R2`, ….
+- **Serah terima.** Ada penanda **Sudah diserahkan ke perusahaan** di halaman sertifikat. Bila sertifikat yang sudah diserahkan direvisi, muncul pengingat untuk mengirimkan revisinya.
+- **Pemetaan unit dari paket.**
+  - Rute stasiun ditentukan dari kode unit Penunjang Medis di backend (`config/clinic.php` → `unit_codes`). Bila kode belum dipetakan, rute ditentukan dari nama unit/kategori.
+  - Bila backend gagal atau isi paket tidak dikenali, **submit FO ditolak dengan pesan**. Rute cadangan diam-diam sudah dihapus.
+- **Tensi ulang oleh dokter.** Dokter Poli MCU bisa mengukur ulang tensi; hasil dokter menjadi patokan resume, dan hasil FO tetap tersimpan sebagai pembanding.
+- **Nomor dokumen.** No. Lab / No. Radiologi berformat `LAB-YYMMDD####` / `RAD-YYMMDD####` dan diberikan saat pemeriksaan dimulai.
+  - Format No. RM `KMU-003572` dibuat di backend MEIDAC (oleh tim backend).
+- **Database:**
+  - Tabel baru `station_revisions` dan `certificate_histories`.
+  - `patient_visits.review_requested_at` / `review_reason`.
+  - `fit_to_work_results.revision` / `handed_over_at` / `handed_over_by`.
+  - `mcu_examinations.fo_systolic` / `fo_diastolic` / `bp_rechecked_by`.
+  - `visit_stations.document_number`.
+
+### Belum dikerjakan (ditunda sesuai diskusi)
+- MCU rombongan dengan link pendaftaran khusus.
+- PDF laporan hasil MCU, penunjang, dan consent (tahap akhir; menunggu contoh PDF).
+- Panduan pendaftaran SATUSEHAT setelah aplikasi final.
 
 ---
 
@@ -221,7 +292,7 @@ Foto wajah (kamera)
 |---|---|---|
 | 1 | **Foto wajah lewat kamera di portal pasien**, sebagai langkah 1 di halaman *Tujuan Kunjungan* sebelum memilih tujuan. Foto diambil ulang setiap kunjungan, dan pilihan tujuan baru terbuka setelah berfoto hari ini. Bila perangkat tidak punya kamera, pasien bisa lanjut tanpa foto lalu foto diambil Front Office. Di Profil foto hanya ditampilkan. Foto tampil di verifikasi Front Office dan halaman pemeriksaan dokter, dan disimpan di database (tabel `patient_photos`) karena disk Vercel tidak permanen. | `/tujuan`, `/cms/front-office/pendaftaran` |
 | 2 | **Verifikasi kunjungan portal terisi otomatis.** Nama, NIK, HP, alamat, dan jabatan diambil dari master pasien dan bisa dikoreksi. Hanya data yang berubah yang dikirim ke backend. | Pendaftaran Front Office |
-| 3 | **Tambahan Treadmill** dengan harga jelas (default Rp500.000). Otomatis dicentang untuk peserta berumur 30 tahun ke atas. Tidak dikenai biaya bila paket sudah berisi treadmill. Harga ikut tampil di slip, total, dan invoice perusahaan. | Pendaftaran, slip, billing |
+| 3 | **Tambahan Treadmill** dengan harga jelas (default Rp500.000). Otomatis dicentang untuk peserta berumur 40 tahun ke atas. Tidak dikenai biaya bila paket sudah berisi treadmill. Harga ikut tampil di slip, total, dan invoice perusahaan. | Pendaftaran, slip, billing |
 | 4 | **Kode paket MCU otomatis** melanjutkan pola kode yang ada (mis. `KMU-012` → `KMU-013`). Kode yang sudah dipakai ditandai dan ditolak saat disimpan. | `/cms/mcu-packages/create` |
 | 5 | **Jenis kunjungan disederhanakan.** Pasien memilih tujuan di halaman *Tujuan Kunjungan*. *Pelayanan Umum* tetap tampil dengan label "Segera hadir", dan sistem saat ini memproses MCU. Pilihan jenis kunjungan di Front Office dihapus. *(Diperbarui 5 Desember: Pelayanan Umum sudah aktif.)* | `/tujuan`, Front Office |
 | 6 | **Redirect lebih aman.** Lihat [Redirect & fallback](#redirect--fallback). | Seluruh aplikasi |
@@ -318,7 +389,7 @@ Ekstensi PHP yang dibutuhkan: `pdo_sqlite`, `sqlite3`, `mbstring`, `openssl`, `c
 ## Setup Cepat
 
 ```powershell
-git clone https://github.com/naufalnursiqih-stack/MediCare-Clinic.git meidac
+git clone https://github.com/meidac-project/Meidac-v0.1.git meidac
 cd meidac
 New-Item -ItemType File database/database.sqlite
 composer run setup
@@ -338,7 +409,7 @@ Ikuti bagian ini bila ingin memahami setiap langkahnya atau bila setup cepat gag
 ### 1. Clone repository
 
 ```powershell
-git clone https://github.com/naufalnursiqih-stack/MediCare-Clinic.git meidac
+git clone https://github.com/meidac-project/Meidac-v0.1.git meidac
 cd meidac
 ```
 
@@ -433,7 +504,7 @@ Nilai penting di `.env` (sudah terisi dari `.env.example`):
 | `MEIDAC_API_TIMEOUT` | `20` | Batas waktu request ke backend (detik) |
 | `INERTIA_SSR_ENABLED` | `false` | Server-side rendering tidak dipakai |
 | `TREADMILL_PRICE` | `500000` | Harga tambahan treadmill (opsional, tidak perlu ditulis bila memakai default) |
-| `TREADMILL_MIN_AGE` | `30` | Umur minimal treadmill otomatis dicentang (opsional) |
+| `TREADMILL_MIN_AGE` | `40` | Umur minimal treadmill otomatis dicentang (opsional) |
 | `GENERAL_CONSULTATION_FEE` | `75000` | Tarif konsultasi Pelayanan Umum, dibayar pasien (opsional) |
 
 Setelah mengubah `.env`, jalankan:

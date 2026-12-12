@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Cms;
 
 use App\Enums\PriceChangeType;
+use App\Models\ArchivedCompany;
 use App\Models\ArchivedMcuPackage;
 use App\Models\McuPackageAddon;
 use App\Models\PriceChangeLog;
@@ -62,7 +63,7 @@ class McuPackageController extends CmsController
 
         return Inertia::render('cms/mcu-packages/form', [
             'package' => null,
-            'tree' => $this->examinationTree(),
+            'tree' => $this->packageChecklistTree(),
             'addons' => McuPackageAddon::formDataFor(null),
             'companies' => $this->companyOptions(),
             'suggestedCode' => $this->codes->next($existingCodes),
@@ -115,7 +116,7 @@ class McuPackageController extends CmsController
                 ->get()
                 ->map(fn (PriceChangeLog $log) => $log->toRow()),
             // Checklist & riwayat harga dimuat setelah halaman tampil.
-            'tree' => Inertia::defer(fn () => $this->examinationTree($package)),
+            'tree' => Inertia::defer(fn () => $this->packageChecklistTree($package)),
             'priceHistories' => Inertia::defer(fn () => rescue(
                 fn () => self::priceHistoryRows($this->api->get("mcu-packages/{$package}/price-histories")->array()),
                 null,
@@ -132,7 +133,7 @@ class McuPackageController extends CmsController
 
         return Inertia::render('cms/mcu-packages/form', [
             'package' => $mcuPackage,
-            'tree' => $this->examinationTree($package),
+            'tree' => $this->packageChecklistTree($package),
             'addons' => McuPackageAddon::formDataFor($package),
             'companies' => $this->companyOptions(),
             'suggestedCode' => null,
@@ -325,9 +326,13 @@ class McuPackageController extends CmsController
 
         $ownerId = $data['ownerCompanyId'] ? (int) $data['ownerCompanyId'] : null;
 
-        if ($previousOwnerId !== null && $previousOwnerId !== $ownerId) {
-            $rows = array_values(array_filter($this->contractRows($previousOwnerId), fn (array $row) => $row['mcuPackageId'] !== $packageId));
-            $this->api->put("companies/{$previousOwnerId}/mcu-packages", ['packages' => $rows]);
+        // Lepas dari kontrak pemilik lama. Pemilik yang sudah dihapus dilewati (perusahaannya nonaktif),
+        // dan kegagalan di sini tidak menggagalkan penyimpanan paket.
+        if ($previousOwnerId !== null && $previousOwnerId !== $ownerId && ! ArchivedCompany::isArchived($previousOwnerId)) {
+            rescue(function () use ($previousOwnerId, $packageId) {
+                $rows = array_values(array_filter($this->contractRows($previousOwnerId), fn (array $row) => $row['mcuPackageId'] !== $packageId));
+                $this->api->put("companies/{$previousOwnerId}/mcu-packages", ['packages' => $rows]);
+            }, null, false);
         }
 
         if ($ownerId === null) {
@@ -351,7 +356,9 @@ class McuPackageController extends CmsController
     {
         $rows = rescue(fn () => $this->api->get("companies/{$companyId}/mcu-packages")->array(), [], false);
 
-        return array_values(array_map(fn (array $row) => array_filter([
+        $archivedIds = ArchivedMcuPackage::packageIds();
+
+        $mapped = array_values(array_map(fn (array $row) => array_filter([
             'mcuPackageId' => (int) ($row['mcuPackageId'] ?? $row['mcuPackage']['id'] ?? $row['package']['id'] ?? 0),
             'customPrice' => isset($row['customPrice']) ? (float) $row['customPrice'] : null,
             'packageCodeAlias' => $row['packageCodeAlias'] ?? null,
@@ -359,6 +366,9 @@ class McuPackageController extends CmsController
             'effectiveFrom' => isset($row['effectiveFrom']) ? substr((string) $row['effectiveFrom'], 0, 10) : null,
             'effectiveUntil' => isset($row['effectiveUntil']) ? substr((string) $row['effectiveUntil'], 0, 10) : null,
         ], fn ($value, string $key) => $value !== null || $key === 'customPrice', ARRAY_FILTER_USE_BOTH), array_filter($rows, 'is_array')));
+
+        // Baris tanpa paket atau paket yang sudah dihapus ditolak backend ("paket MCU tidak ditemukan").
+        return array_values(array_filter($mapped, fn (array $row) => $row['mcuPackageId'] > 0 && ! in_array($row['mcuPackageId'], $archivedIds, true)));
     }
 
     /**
@@ -368,7 +378,7 @@ class McuPackageController extends CmsController
      */
     private function companyOptions(): array
     {
-        return once(fn () => collect(rescue(fn () => $this->api->cachedGet('companies', ['limit' => 100])->array(), [], false))
+        return once(fn () => collect(ArchivedCompany::withoutArchived(rescue(fn () => $this->api->cachedGet('companies', ['limit' => 100])->array(), [], false)))
             ->filter(fn ($company) => is_array($company) && isset($company['id']))
             ->mapWithKeys(fn (array $company) => [(int) $company['id'] => (string) ($company['name'] ?? 'Perusahaan #'.$company['id'])])
             ->all());

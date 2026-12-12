@@ -1,12 +1,11 @@
-import { Link, useForm, usePage } from '@inertiajs/react';
-import { Pencil, Plus, Trash2 } from 'lucide-react';
-import type { FormEvent } from 'react';
+import { Link, router, usePage } from '@inertiajs/react';
+import { Pencil, Trash2 } from 'lucide-react';
+import { useState } from 'react';
 
 import StatusSelect from '@/components/cms/status-select';
 import { DetailList, Panel, StatusBadge } from '@/components/cms/ui';
-import { inputClass } from '@/components/form/input-styles';
 import CmsLayout from '@/layouts/cms-layout';
-import { buttonClass, canManage } from '@/lib/cms';
+import { buttonClass } from '@/lib/cms';
 import { formatCurrency, formatLongDate } from '@/lib/utils';
 import type { Company, CompanyPackage, McuPackage } from '@/types/api';
 
@@ -25,7 +24,7 @@ type PackageRow = {
     effectiveUntil: string;
 };
 
-/** Ubah respons GET companies/{id}/mcu-packages menjadi baris form. */
+/** Ubah respons GET companies/{id}/mcu-packages menjadi baris tampilan. */
 function toRow(item: CompanyPackage): PackageRow {
     const packageId = item.mcuPackageId ?? item.mcuPackage?.id ?? item.package?.id ?? item.id;
 
@@ -39,9 +38,34 @@ function toRow(item: CompanyPackage): PackageRow {
     };
 }
 
-export default function CompanyShow({ company, companyPackages, availablePackages }: CompanyShowProps) {
-    const isManager = canManage(usePage().props.auth.cms?.role);
-    const form = useForm<{ packages: PackageRow[] }>({ packages: companyPackages.map(toRow) });
+/** Nilai dari backend ditampilkan sebagai teks; objek/daftar tidak dirender langsung agar halaman tidak gagal. */
+function text(value: unknown, fallback = '-'): string {
+    if (value === undefined || value === null || value === '') return fallback;
+    return typeof value === 'object' ? fallback : String(value);
+}
+
+export default function CompanyShow({ company, companyPackages: rawCompanyPackages, availablePackages: rawAvailablePackages }: CompanyShowProps) {
+    // Backend kadang mengirim daftar terbungkus objek ({ items: [...] }); halaman tidak boleh gagal karenanya.
+    const companyPackages = toList<CompanyPackage>(rawCompanyPackages);
+    const availablePackages = rawAvailablePackages === undefined ? undefined : toList<McuPackage>(rawAvailablePackages);
+    const role = usePage().props.auth.cms?.role;
+    // FO-5: FO boleh membuat; mengubah/menghapus/status/harga kontrak tetap Super User.
+    const isSuperUser = role === 'SUPER_ADMIN';
+    const [isDeleting, setIsDeleting] = useState(false);
+
+    function deleteCompany() {
+        if (!window.confirm(`Hapus perusahaan "${company.name}"?
+
+Perusahaan dinonaktifkan dan tidak bisa dipilih lagi saat pendaftaran maupun penagihan. Kunjungan & invoice yang sudah ada tidak berubah. Perusahaan yang masih punya invoice belum lunas tidak bisa dihapus.`)) {
+            return;
+        }
+
+        router.delete(`/cms/companies/${company.id}`, {
+            onStart: () => setIsDeleting(true),
+            onFinish: () => setIsDeleting(false),
+        });
+    }
+    const rows = companyPackages.map(toRow);
 
     const packageName = (id: string) => {
         const fromList = availablePackages?.find((item) => String(item.id) === id);
@@ -50,28 +74,6 @@ export default function CompanyShow({ company, companyPackages, availablePackage
 
         return fromList ?? fallback;
     };
-
-    function updateRow(index: number, changes: Partial<PackageRow>) {
-        form.setData('packages', form.data.packages.map((row, rowIndex) => (rowIndex === index ? { ...row, ...changes } : row)));
-    }
-
-    function handleSubmit(event: FormEvent<HTMLFormElement>) {
-        event.preventDefault();
-
-        form.transform((data) => ({
-            packages: data.packages
-                .filter((row) => row.mcuPackageId)
-                .map((row) => ({
-                    mcuPackageId: Number(row.mcuPackageId),
-                    customPrice: row.customPrice === '' ? null : Number(row.customPrice),
-                    packageCodeAlias: row.packageCodeAlias || null,
-                    status: row.status,
-                    effectiveFrom: row.effectiveFrom || null,
-                    effectiveUntil: row.effectiveUntil || null,
-                })),
-        }));
-        form.put(`/cms/companies/${company.id}/mcu-packages`, { preserveScroll: true });
-    }
 
     return (
         <CmsLayout
@@ -82,11 +84,17 @@ export default function CompanyShow({ company, companyPackages, availablePackage
                     <Link href="/cms/companies" className={buttonClass.secondary}>
                         Kembali
                     </Link>
-                    {isManager && (
-                        <Link href={`/cms/companies/${company.id}/edit`} className={buttonClass.primary}>
-                            <Pencil size={16} />
-                            Ubah
-                        </Link>
+                    {isSuperUser && (
+                        <>
+                            <button type="button" onClick={deleteCompany} disabled={isDeleting} className={buttonClass.danger}>
+                                <Trash2 size={16} />
+                                {isDeleting ? 'Menghapus...' : 'Hapus'}
+                            </button>
+                            <Link href={`/cms/companies/${company.id}/edit`} className={buttonClass.primary}>
+                                <Pencil size={16} />
+                                Ubah
+                            </Link>
+                        </>
                     )}
                 </>
             }
@@ -95,12 +103,12 @@ export default function CompanyShow({ company, companyPackages, availablePackage
                 <Panel title="Profil Perusahaan">
                     <DetailList
                         items={[
-                            ['Alamat', company.address],
-                            ['Telepon', company.phone],
-                            ['Email kontak', company.contactEmail],
-                            ['PIC', [company.picName, company.picPhone].filter(Boolean).join(' · ')],
+                            ['Alamat', text(company.address)],
+                            ['Telepon', text(company.phone)],
+                            ['Email kontak', text(company.contactEmail)],
+                            ['PIC', [text(company.picName, ''), text(company.picPhone, '')].filter(Boolean).join(' · ') || '-'],
                             ['Kerja sama', <StatusBadge key="type" value={company.cooperationType} />],
-                            ['Nomor kontrak', company.contractNumber],
+                            ['Nomor kontrak', text(company.contractNumber)],
                             ['Periode', company.cooperationStartDate ? `${formatLongDate(company.cooperationStartDate)} – ${formatLongDate(company.cooperationEndDate ?? undefined)}` : '-'],
                             [
                                 'Status',
@@ -109,113 +117,84 @@ export default function CompanyShow({ company, companyPackages, availablePackage
                                     url={`/cms/companies/${company.id}/status`}
                                     value={company.status ?? 'ACTIVE'}
                                     options={['ACTIVE', 'INACTIVE', 'EXPIRED']}
-                                    disabled={!isManager}
+                                    disabled={!isSuperUser}
                                 />,
                             ],
-                            ['Jumlah karyawan', company.employeesCount],
-                            ['Paket MCU terpasang', company.mcuPackagesCount ?? companyPackages.length],
-                            ['Catatan', company.cooperationNotes],
+                            ['Jumlah karyawan', text(company.employeesCount)],
+                            ['Paket MCU terpasang', text(company.mcuPackagesCount ?? companyPackages.length)],
+                            ['Catatan', text(company.cooperationNotes)],
                         ]}
                     />
                 </Panel>
 
-                <form onSubmit={handleSubmit}>
-                    <Panel
-                        title="Paket MCU Perusahaan"
-                        actions={
-                            isManager && (
-                                <button
-                                    type="button"
-                                    className={buttonClass.secondary}
-                                    onClick={() =>
-                                        form.setData('packages', [
-                                            ...form.data.packages,
-                                            { mcuPackageId: '', customPrice: '', packageCodeAlias: '', status: 'ACTIVE', effectiveFrom: '', effectiveUntil: '' },
-                                        ])
-                                    }
-                                >
-                                    <Plus size={16} />
-                                    Tambah Paket
-                                </button>
-                            )
-                        }
-                    >
-                        {form.data.packages.length === 0 ? (
-                            <p className="text-sm text-slate-500">Belum ada paket MCU untuk perusahaan ini.</p>
-                        ) : (
-                            <div className="space-y-3">
-                                {form.data.packages.map((row, index) => {
-                                    const selected = packageName(row.mcuPackageId);
-                                    const rowError = (field: keyof PackageRow) => form.errors[`packages.${index}.${field}` as keyof typeof form.errors];
+                {/* Paket perusahaan hanya ditampilkan. Pemasangannya lewat Paket MCU → "Paket untuk", agar satu jalur saja. */}
+                <Panel
+                    title="Paket MCU Perusahaan"
+                    actions={
+                        isSuperUser && (
+                            <Link href="/cms/mcu-packages" className={buttonClass.secondary}>
+                                Atur di Paket MCU
+                            </Link>
+                        )
+                    }
+                >
+                    {rows.length === 0 ? (
+                        <p className="text-sm text-slate-500">
+                            Belum ada paket MCU untuk perusahaan ini. Buat atau ubah paket di menu Paket MCU, lalu pilih perusahaan ini pada "Paket untuk".
+                        </p>
+                    ) : (
+                        <div className="overflow-x-auto">
+                            <table className="w-full text-sm">
+                                <thead className="text-left text-xs text-slate-500">
+                                    <tr>
+                                        <th className="py-2 pr-4 font-medium">Paket</th>
+                                        <th className="py-2 pr-4 font-medium">Harga khusus</th>
+                                        <th className="py-2 pr-4 font-medium">Kode alias</th>
+                                        <th className="py-2 pr-4 font-medium">Status</th>
+                                        <th className="py-2 pr-4 font-medium">Berlaku</th>
+                                    </tr>
+                                </thead>
+                                <tbody className="divide-y divide-line">
+                                    {rows.map((row, index) => {
+                                        const selected = packageName(row.mcuPackageId);
 
-                                    return (
-                                        <div key={index} className="grid gap-3 rounded-xl border border-line p-4 lg:grid-cols-[2fr_1fr_1fr_1fr_1fr_1fr_auto]">
-                                            <label className="text-xs text-slate-500">
-                                                Paket
-                                                <select
-                                                    value={row.mcuPackageId}
-                                                    disabled={!isManager}
-                                                    onChange={(event) => updateRow(index, { mcuPackageId: event.target.value })}
-                                                    className={inputClass(rowError('mcuPackageId'), 'mt-1')}
-                                                >
-                                                    <option value="">{availablePackages ? 'Pilih paket' : 'Memuat paket...'}</option>
-                                                    {row.mcuPackageId && !availablePackages?.some((item) => String(item.id) === row.mcuPackageId) && (
-                                                        <option value={row.mcuPackageId}>{selected?.name ?? `Paket #${row.mcuPackageId}`}</option>
+                                        return (
+                                            <tr key={`${row.mcuPackageId}-${index}`}>
+                                                <td className="py-2 pr-4">
+                                                    {row.mcuPackageId ? (
+                                                        <Link href={`/cms/mcu-packages/${row.mcuPackageId}`} className="font-semibold text-primary hover:underline">
+                                                            {[text(selected?.code, ''), text(selected?.name, `Paket #${row.mcuPackageId}`)].filter(Boolean).join(' — ')}
+                                                        </Link>
+                                                    ) : (
+                                                        '-'
                                                     )}
-                                                    {availablePackages?.map((item) => (
-                                                        <option key={item.id} value={item.id}>
-                                                            {item.code} — {item.name} ({formatCurrency(item.price)})
-                                                        </option>
-                                                    ))}
-                                                </select>
-                                            </label>
-                                            <label className="text-xs text-slate-500">
-                                                Harga khusus
-                                                <input type="number" min={0} disabled={!isManager} value={row.customPrice} onChange={(event) => updateRow(index, { customPrice: event.target.value })} className={inputClass(rowError('customPrice'), 'mt-1')} />
-                                            </label>
-                                            <label className="text-xs text-slate-500">
-                                                Kode alias
-                                                <input disabled={!isManager} value={row.packageCodeAlias} onChange={(event) => updateRow(index, { packageCodeAlias: event.target.value })} className={inputClass(rowError('packageCodeAlias'), 'mt-1')} />
-                                            </label>
-                                            <label className="text-xs text-slate-500">
-                                                Status
-                                                <select disabled={!isManager} value={row.status} onChange={(event) => updateRow(index, { status: event.target.value as PackageRow['status'] })} className={inputClass(undefined, 'mt-1')}>
-                                                    <option value="ACTIVE">Aktif</option>
-                                                    <option value="INACTIVE">Nonaktif</option>
-                                                </select>
-                                            </label>
-                                            <label className="text-xs text-slate-500">
-                                                Berlaku dari
-                                                <input type="date" disabled={!isManager} value={row.effectiveFrom} onChange={(event) => updateRow(index, { effectiveFrom: event.target.value })} className={inputClass(rowError('effectiveFrom'), 'mt-1')} />
-                                            </label>
-                                            <label className="text-xs text-slate-500">
-                                                Berlaku sampai
-                                                <input type="date" disabled={!isManager} value={row.effectiveUntil} onChange={(event) => updateRow(index, { effectiveUntil: event.target.value })} className={inputClass(rowError('effectiveUntil'), 'mt-1')} />
-                                            </label>
-                                            {isManager && (
-                                                <button
-                                                    type="button"
-                                                    onClick={() => form.setData('packages', form.data.packages.filter((_, rowIndex) => rowIndex !== index))}
-                                                    className="self-end rounded-lg p-3 text-slate-400 transition hover:bg-red-50 hover:text-red-600"
-                                                    aria-label="Hapus paket"
-                                                >
-                                                    <Trash2 size={17} />
-                                                </button>
-                                            )}
-                                        </div>
-                                    );
-                                })}
-                            </div>
-                        )}
-
-                        {isManager && (
-                            <button type="submit" disabled={form.processing || !form.isDirty} className={`${buttonClass.primary} mt-5`}>
-                                {form.processing ? 'Menyimpan...' : 'Simpan Paket Perusahaan'}
-                            </button>
-                        )}
-                    </Panel>
-                </form>
+                                                </td>
+                                                <td className="py-2 pr-4">{row.customPrice !== '' ? formatCurrency(Number(row.customPrice)) : 'Harga paket'}</td>
+                                                <td className="py-2 pr-4">{row.packageCodeAlias || '-'}</td>
+                                                <td className="py-2 pr-4">
+                                                    <StatusBadge value={row.status} />
+                                                </td>
+                                                <td className="py-2 pr-4">
+                                                    {row.effectiveFrom || row.effectiveUntil
+                                                        ? `${row.effectiveFrom ? formatLongDate(row.effectiveFrom) : '…'} – ${row.effectiveUntil ? formatLongDate(row.effectiveUntil) : '…'}`
+                                                        : 'Tanpa batas'}
+                                                </td>
+                                            </tr>
+                                        );
+                                    })}
+                                </tbody>
+                            </table>
+                        </div>
+                    )}
+                </Panel>
             </div>
         </CmsLayout>
     );
+}
+
+function toList<T>(value: unknown): T[] {
+    if (Array.isArray(value)) return value as T[];
+    const items = (value as { items?: unknown } | null)?.items;
+
+    return Array.isArray(items) ? (items as T[]) : [];
 }

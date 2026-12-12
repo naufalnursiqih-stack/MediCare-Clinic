@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Enums\FitStatus;
+use App\Support\DocumentCounter;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Support\Carbon;
@@ -18,7 +19,6 @@ use Illuminate\Support\Carbon;
  * @property string|null $notes
  * @property string|null $follow_up_poli
  * @property Carbon|null $follow_up_date
- * @property Carbon $valid_until
  * @property string $certificate_number
  * @property string|null $decided_by
  * @property Carbon $decided_at
@@ -26,8 +26,8 @@ use Illuminate\Support\Carbon;
 class FitToWorkResult extends Model
 {
     protected $fillable = [
-        'decision', 'suggested_decision', 'restrictions', 'notes', 'follow_up_poli', 'follow_up_date',
-        'valid_until', 'certificate_number', 'decided_by', 'decided_at',
+        'decision', 'suggested_decision', 'restrictions', 'notes', 'medical_summary', 'follow_up_poli', 'follow_up_date',
+        'certificate_number', 'decided_by', 'decided_at', 'revision', 'handed_over_at', 'handed_over_by',
     ];
 
     protected function casts(): array
@@ -36,9 +36,11 @@ class FitToWorkResult extends Model
             'decision' => FitStatus::class,
             'suggested_decision' => FitStatus::class,
             'restrictions' => 'array',
+            'medical_summary' => 'array',
             'follow_up_date' => 'date:Y-m-d',
-            'valid_until' => 'date:Y-m-d',
             'decided_at' => 'datetime',
+            'revision' => 'integer',
+            'handed_over_at' => 'datetime',
         ];
     }
 
@@ -51,14 +53,16 @@ class FitToWorkResult extends Model
     }
 
     /**
-     * Nomor sertifikat berikutnya, contoh: MCU/KMU/2026/12/0001.
+     * Nomor laporan/sertifikat MCU berikutnya, contoh: MCU/KMU/2026/12/0001. Urutan berlanjut sepanjang tahun (reset tahunan).
      */
     public static function nextCertificateNumber(): string
     {
-        $prefix = 'MCU/KMU/'.now()->format('Y/m').'/';
-        $last = self::query()->where('certificate_number', 'like', $prefix.'%')->max('certificate_number');
-        $sequence = $last ? ((int) substr((string) $last, strlen($prefix))) + 1 : 1;
+        $yearPrefix = 'MCU/KMU/'.now()->format('Y').'/';
+        $sequence = DocumentCounter::next(
+            'certificate:'.now()->format('Y'),
+            fn () => DocumentCounter::maxSequence(self::query()->where('certificate_number', 'like', $yearPrefix.'%')->pluck('certificate_number'), $yearPrefix),
+        );
 
-        return $prefix.str_pad((string) $sequence, 4, '0', STR_PAD_LEFT);
+        return $yearPrefix.now()->format('m').'/'.str_pad((string) $sequence, 4, '0', STR_PAD_LEFT);
     }
 }

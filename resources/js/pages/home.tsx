@@ -57,7 +57,7 @@ function Welcome() {
         <div>
             <div className="inline-flex items-center gap-2 rounded-full border border-line-soft bg-white px-4 py-2">
                 <span className="h-2 w-2 rounded-full bg-accent" />
-                <span className="text-xs font-semibold text-primary">Klinik Sagraha Husada</span>
+                <span className="text-xs font-semibold text-primary">Klinik Klinika Medika Utama</span>
             </div>
 
             <h2 className="mt-7 text-3xl leading-tight font-bold tracking-tight text-navy sm:text-4xl lg:text-5xl">
@@ -67,7 +67,7 @@ function Welcome() {
 
             <p className="mt-6 max-w-lg text-sm leading-7 text-slate-600 sm:text-base">
                 Portal ini merupakan sarana digital untuk mengakses layanan administrasi dan pendaftaran pasien Klinik
-                Sagraha Husada.
+                Klinika Medika Utama.
             </p>
 
             <div className="mt-8 flex flex-col gap-3 sm:flex-row">
@@ -89,7 +89,7 @@ function Welcome() {
 
             <div className="mt-6 flex items-center gap-2 text-xs text-slate-500">
                 <CheckCircle2 size={16} className="text-accent" />
-                Portal resmi Klinik Sagraha Husada.
+                Portal resmi Klinik Klinika Medika Utama.
                 <span className="text-slate-300">·</span>
                 <Link href="/cms/login" className="font-semibold text-primary hover:underline">
                     Masuk Petugas

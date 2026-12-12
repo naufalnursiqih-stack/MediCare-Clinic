@@ -32,9 +32,9 @@ export default function Receipt({ receipt }: ReceiptProps) {
             <article className="mx-auto max-w-[210mm] bg-white p-6 text-sm text-slate-800 shadow-md sm:p-12 print:max-w-none print:p-0 print:shadow-none">
                 <header className="flex flex-wrap items-start justify-between gap-4 border-b-4 border-double border-slate-800 pb-4">
                     <div className="flex items-center gap-4">
-                        <img src="/images/logo-klinik-sagraha.png" alt="Klinik Sagraha Husada" className="h-12 w-auto sm:h-14" />
+                        <img src="/images/logo-klinika-medika-utama.png" alt="Klinik Klinika Medika Utama" className="h-12 w-auto sm:h-14" />
                         <div>
-                            <p className="font-bold text-navy">KLINIK SAGRAHA HUSADA</p>
+                            <p className="font-bold text-navy">KLINIK KLINIKA MEDIKA UTAMA</p>
                             <p className="text-xs text-slate-500">Layanan Medical Check Up & Kesehatan Kerja</p>
                         </div>
                     </div>
@@ -99,7 +99,7 @@ export default function Receipt({ receipt }: ReceiptProps) {
                     <div className="text-center text-xs">
                         <p>Kasir,</p>
                         <div className="h-16" />
-                        <p className="font-bold text-navy">{receipt.paidBy ?? 'Klinik Sagraha Husada'}</p>
+                        <p className="font-bold text-navy">{receipt.paidBy ?? 'Klinik Klinika Medika Utama'}</p>
                     </div>
                 </footer>
             </article>

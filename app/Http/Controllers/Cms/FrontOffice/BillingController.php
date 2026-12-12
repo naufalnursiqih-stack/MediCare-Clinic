@@ -6,9 +6,12 @@ use App\Enums\InvoiceStatus;
 use App\Http\Controllers\Controller;
 use App\Models\CompanyInvoice;
 use App\Services\Billing\InvoiceBuilder;
+use App\Services\Clinic\DataCleanup;
 use App\Support\ApiSession;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -45,7 +48,8 @@ class BillingController extends Controller
 
         return Inertia::render('cms/front-office/billing/invoice', [
             'invoice' => [
-                'number' => CompanyInvoice::nextNumber(),
+                // Nomor baru diberikan saat diterbitkan, agar nomor di pratinjau tidak pernah berbeda dengan nomor final.
+                'number' => null,
                 'companyId' => $company,
                 'companyName' => $summary['companyName'],
                 'period' => $period,
@@ -69,11 +73,26 @@ class BillingController extends Controller
             'period' => ['required', 'date_format:Y-m'],
         ]);
 
-        foreach ($data['company_ids'] as $companyId) {
-            $this->invoices->issue((int) $companyId, $data['period'], $session->name('cms'));
+        // Diproses per perusahaan: kegagalan satu perusahaan tidak membatalkan perusahaan lain,
+        // lalu hasilnya dilaporkan per perusahaan.
+        $issued = [];
+        $failed = [];
+
+        foreach (array_unique(array_map('intval', $data['company_ids'])) as $companyId) {
+            try {
+                $issued[] = $this->invoices->issue($companyId, $data['period'], $session->name('cms'))->number;
+            } catch (ValidationException $exception) {
+                $failed[] = ($this->invoices->companyName($companyId, $data['period']) ?? "Perusahaan #{$companyId}").': '.collect($exception->errors())->flatten()->first();
+            }
         }
 
-        Inertia::flash('success', count($data['company_ids']).' invoice diterbitkan.');
+        if ($issued !== []) {
+            Inertia::flash('success', count($issued).' invoice diterbitkan: '.implode(', ', $issued).'.');
+        }
+
+        if ($failed !== []) {
+            Inertia::flash('error', count($failed).' gagal diterbitkan — '.implode('; ', $failed));
+        }
 
         return to_route('cms.front-office.billing.index', ['period' => $data['period'], 'tab' => 'invoices']);
     }
@@ -86,11 +105,43 @@ class BillingController extends Controller
         ]);
     }
 
+    /**
+     * Batalkan invoice yang belum lunas (mis. salah terbit / data uji): kunjungannya kembali bisa ditagihkan.
+     * Invoice yang sudah lunas tidak bisa dibatalkan.
+     */
+    public function destroy(CompanyInvoice $invoice, DataCleanup $cleanup): RedirectResponse
+    {
+        try {
+            $released = $cleanup->cancelInvoice($invoice);
+        } catch (ValidationException $exception) {
+            Inertia::flash('error', $exception->validator->errors()->first());
+
+            return to_route('cms.front-office.billing.show', $invoice);
+        }
+
+        Inertia::flash('success', "Invoice {$invoice->number} dibatalkan. {$released} kunjungan kembali bisa ditagihkan.");
+
+        return to_route('cms.front-office.billing.index');
+    }
+
     public function markPaid(Request $request, CompanyInvoice $invoice): RedirectResponse
     {
-        $data = $request->validate(['paid_at' => ['required', 'date', 'before_or_equal:today']]);
+        $data = $request->validate([
+            'paid_at' => ['required', 'date', 'before_or_equal:today', 'after_or_equal:'.$invoice->issued_at->toDateString()],
+        ], [
+            'paid_at.after_or_equal' => 'Tanggal bayar tidak boleh sebelum tanggal invoice terbit.',
+        ]);
 
-        $invoice->update(['status' => InvoiceStatus::Paid, 'paid_at' => $data['paid_at']]);
+        DB::transaction(function () use ($invoice, $data) {
+            $locked = CompanyInvoice::query()->lockForUpdate()->findOrFail($invoice->id);
+
+            if ($locked->status === InvoiceStatus::Paid) {
+                throw ValidationException::withMessages(['paid_at' => "Invoice {$locked->number} sudah tercatat lunas."]);
+            }
+
+            $locked->update(['status' => InvoiceStatus::Paid, 'paid_at' => $data['paid_at']]);
+        });
+
         Inertia::flash('success', "Pembayaran {$invoice->number} dicatat.");
 
         return back();
