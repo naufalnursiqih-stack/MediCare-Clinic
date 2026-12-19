@@ -771,3 +771,5 @@ Langkah manual (PowerShell, dari folder project):
 > File env dari Vercel disimpan di dalam folder `.vercel` (sudah di-ignore git), jangan di root project. File `.env.local` di root membuat `php artisan serve` lokal error 500.
 >
 > Di Vercel, koneksi Neon memakai env `PGOPTIONS=endpoint=<id-endpoint-neon>` karena library PostgreSQL di runtime Vercel belum mendukung SNI.
+
+Dikembangkan bersama tim.
